@@ -41,7 +41,7 @@ CATEGORIES = {
 DECISION_LABEL = {
     "approve": "✅ DUYỆT (approve)",
     "reject": "❌ TỪ CHỐI (reject)",
-    "escalate": "⚠️ CHUYỂN KẾ TOÁN (escalate)",
+    "escalate": "⚠️ CẦN XEM XÉT (needs review)",
 }
 CHECK_LABEL = {
     "document": "Chứng từ hợp lệ (người mua, loại hóa đơn)",
