@@ -1,16 +1,12 @@
-"""Hand-coded policy rules that speak the tool-calling protocol.
+"""The sample expense policy written as code: the decision step when no LLM is configured.
 
-Lets the agent pipeline (harness, MCP server, eval, CI) run with no model. The
-rules encode the sample policy directly, so this is an upper bound for that
-policy and a smoke test, not a competitor to the LLM agent: the LLM has to
-find and apply the rules from retrieved text, and must keep working when the
-policy document changes.
+Lets the pipeline, eval and CI run with no model. The rules encode the sample
+policy directly, so this is an upper bound for that policy and a smoke test, not
+a competitor to the LLM: the LLM has to apply the rules from retrieved text, and
+must keep working when the policy document changes.
 """
 
-import json
 import re
-
-from vidoc.harness.llm import LLMResponse, ToolCall
 
 LIMITS = {"taxi": 500_000, "stationery": 2_000_000, "entertainment": 5_000_000}
 CATEGORY_REF = {"entertainment": "2.1", "meals": "2.2", "taxi": "2.3", "hotel": "2.4", "stationery": "2.5",
@@ -61,38 +57,3 @@ def decide(claim: dict, ext: dict, dup: dict) -> tuple[str, str, str]:
         return "escalate", CATEGORY_REF[cat], "Vượt hạn mức theo loại chi phí."
     return "approve", CATEGORY_REF.get(cat, "4.2"), "Hợp lệ theo quy chế."
 
-
-class PolicyRules:
-    name = "policy-rules"
-
-    async def complete(self, messages: list[dict], tools: list[dict]) -> LLMResponse:
-        results = {}
-        ids = {}
-        for m in messages:
-            for tc in m.get("tool_calls", []) if m["role"] == "assistant" else []:
-                ids[tc["id"]] = tc["function"]["name"]
-            if m["role"] == "tool":
-                try:
-                    results[ids[m["tool_call_id"]]] = json.loads(m["content"])
-                except ValueError:
-                    results[ids[m["tool_call_id"]]] = {"error": m["content"]}
-        n = len(ids)
-
-        def do(name, args):
-            return LLMResponse(tool_calls=[ToolCall(f"call_{n}", name, json.dumps(args, ensure_ascii=False))])
-
-        cid = re.search(r"C\d+", messages[1]["content"]).group(0)
-        for step in ("get_claim", "extract_invoice", "find_duplicate"):
-            if step not in results:
-                return do(step, {"claim_id": cid})
-        if "search_policy" not in results:
-            return do("search_policy", {"query": results["get_claim"]["category"], "k": 3})
-        decision, sec, reason = decide(results["get_claim"], results["extract_invoice"], results["find_duplicate"])
-        refs = [f"expense_policy#{sec}"]
-        tool = {"approve": "approve_expense", "reject": "reject_claim", "escalate": "escalate_claim"}[decision]
-        if tool not in results:
-            args = {"claim_id": cid, "policy_refs": refs}
-            if decision != "approve":
-                args["reason"] = reason
-            return do(tool, args)
-        return do("submit_decision", {"decision": decision, "policy_refs": refs, "summary": reason})

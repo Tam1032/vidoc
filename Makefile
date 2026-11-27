@@ -1,6 +1,6 @@
 PY ?= python
 
-.PHONY: install test data claims train merge serve bench eval-extract eval-rag eval-agent
+.PHONY: install test data claims train merge serve bench eval-extract eval-rag eval-decisions
 
 install:
 	pip install -e '.[dev]'
@@ -11,7 +11,7 @@ test:
 data:                 ## synthetic invoices with labels (train/val/test)
 	$(PY) -m vidoc.synth --n 3000 --out data/synth
 
-claims:               ## expense-claim scenarios for the agent eval
+claims:               ## expense-claim scenarios for the decision eval
 	$(PY) scripts/make_claims.py
 
 train:                ## needs a CUDA GPU: pip install -e '.[train]'
@@ -32,5 +32,5 @@ eval-extract:
 eval-rag:
 	$(PY) -m vidoc.evals.retrieval
 
-eval-agent:
-	$(PY) -m vidoc.evals.agent --model $(if $(LLM_MODEL),env,rules)
+eval-decisions:
+	$(PY) -m vidoc.evals.decisions --decider $(if $(LLM_MODEL),env,rules)

@@ -26,7 +26,3 @@ class ClaimStore:
     def image_path(self, claim_id: str) -> Path:
         return CLAIMS_DIR / self.claims[claim_id]["image"]
 
-    def public_claim(self, claim_id: str) -> dict:
-        """What the agent may see: everything except the hidden ground-truth invoice."""
-        c = self.claims[claim_id]
-        return {k: v for k, v in c.items() if k != "invoice"} | {"status": self.decisions.get(claim_id, {}).get("action", "new")}

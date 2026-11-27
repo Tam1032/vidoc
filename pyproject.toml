@@ -1,10 +1,9 @@
 [project]
 name = "vidoc"
 version = "0.1.0"
-description = "Vietnamese invoice extraction (fine-tuned VLM on vLLM) and an expense-claim agent over MCP"
+description = "Vietnamese invoice extraction (fine-tuned VLM on vLLM) and an expense-claim review pipeline with RAG"
 requires-python = ">=3.11"
 dependencies = [
-    "mcp>=2.3,<3",
     "openai>=1.40",
     "fastapi>=0.115",
     "uvicorn>=0.30",

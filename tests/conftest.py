@@ -1,9 +1,8 @@
 import inspect
 
 import pytest
-from mcp import Client
 
-from vidoc.mcp_server import build_server
+from vidoc.rag import Retriever
 from vidoc.store import ClaimStore
 
 
@@ -23,7 +22,6 @@ def store():
     return ClaimStore.load()
 
 
-@pytest.fixture
-async def mcp(store):
-    async with Client(build_server(store)) as client:
-        yield client
+@pytest.fixture(scope="session")
+def retriever():
+    return Retriever.from_dir()

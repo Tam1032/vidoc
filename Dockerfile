@@ -8,5 +8,5 @@ COPY evals ./evals
 COPY scripts ./scripts
 RUN pip install --no-cache-dir .
 ENV PYTHONUNBUFFERED=1
-EXPOSE 8300 8400
+EXPOSE 8400
 CMD ["uvicorn", "vidoc.api:app", "--host", "0.0.0.0", "--port", "8400"]

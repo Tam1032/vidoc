@@ -1,4 +1,4 @@
-"""Gradio demo: upload an invoice (or pick a sample claim), fill in the claim, see the agent's decision.
+"""Gradio demo: upload an invoice (or pick a sample claim), fill in the claim, see each pipeline step.
 
     uv sync --extra demo
     uv run python -m vidoc.demo                 # http://127.0.0.1:7860
@@ -8,7 +8,7 @@ Modes, shown at the top of the page so nobody mistakes one for another:
     invoice reading   VLM_MODEL set  -> the vision model reads the image (self-hosted vLLM, or a hosted
                                         model such as gpt-4.1-mini when VLM_BASE_URL is empty)
                       not set        -> only sample claims work, read from their ground-truth labels
-    decision          LLM_MODEL set  -> an LLM agent calls the MCP tools
+    decision          LLM_MODEL set  -> one structured-output LLM call over the checks and retrieved policy
                       not set        -> the hand-coded policy rules (vidoc/baseline.py)
 
 Settings come from the environment or a `.env` file in the repository root.
@@ -16,22 +16,16 @@ The core (`DemoService`) has no Gradio dependency so it is tested on its own.
 """
 
 import itertools
-import json
 import os
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
 
-from mcp import Client
-from mcp.server.mcpserver.exceptions import ToolError
 from PIL import Image
 
-from vidoc.agent import build_agent, review
-from vidoc.harness.loop import DeferToQueue
-from vidoc.mcp_server import build_server, oracle_reader
+from vidoc.pipeline import Refused, Review, RulesDecider, apply, decider_from_env, review
 from vidoc.rag import Retriever, openai_embedder
-from vidoc.schema import check
 from vidoc.store import CLAIMS_DIR, ClaimStore
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -49,7 +43,15 @@ DECISION_LABEL = {
     "reject": "❌ TỪ CHỐI (reject)",
     "escalate": "⚠️ CHUYỂN KẾ TOÁN (escalate)",
 }
-WRITE_TOOLS = {"approve_expense", "reject_claim", "escalate_claim"}
+CHECK_LABEL = {
+    "document": "Chứng từ hợp lệ (người mua, loại hóa đơn)",
+    "required_fields": "Đủ thông tin bắt buộc",
+    "arithmetic": "Số liệu khớp (thành tiền, VAT, tổng)",
+    "duplicate": "Không trùng hóa đơn đã thanh toán",
+    "deadline": "Nộp trong 30 ngày",
+    "amount_vs_invoice": "Số đề nghị không vượt hóa đơn",
+    "approval_ceiling": "Không quá trần duyệt tự động 20 triệu",
+}
 
 
 def load_dotenv(path: Path = ROOT / ".env") -> None:
@@ -66,26 +68,18 @@ def load_dotenv(path: Path = ROOT / ".env") -> None:
 
 @dataclass
 class Session:
-    """One review: its own copy of the claims and ledger, so runs do not affect each other."""
+    """One review with its own copy of the claims and ledger, so runs do not affect each other."""
     store: ClaimStore
-    server: object
-    claim_id: str
-    pending: list[dict] = field(default_factory=list)
+    review: Review
+    status: str = "pending"
 
 
 class DemoService:
-    def __init__(self, llm=None, extractor=None, retriever: Retriever | None = None):
-        if llm is None:
-            if os.getenv("LLM_MODEL"):
-                from vidoc.harness.llm import OpenAICompatLLM
-                llm = OpenAICompatLLM.from_env("LLM")
-            else:
-                from vidoc.baseline import PolicyRules
-                llm = PolicyRules()
+    def __init__(self, decider=None, extractor=None, retriever: Retriever | None = None):
         if extractor is None and os.getenv("VLM_MODEL"):
             from vidoc.extract import Extractor
             extractor = Extractor.from_env("VLM")
-        self.llm = llm
+        self.decider = decider or decider_from_env()
         self.extractor = extractor
         self.retriever = retriever or Retriever.from_dir(embedder=openai_embedder())
         self.samples = ClaimStore.load().claims
@@ -94,11 +88,10 @@ class DemoService:
 
     # ---- what is running ----------------------------------------------------------------
     @property
-    def agent_mode(self) -> str:
-        from vidoc.baseline import PolicyRules
-        if isinstance(self.llm, PolicyRules):
-            return "luật viết tay (rules baseline, không dùng LLM)"
-        return f"LLM agent `{self.llm.name}`"
+    def decider_mode(self) -> str:
+        if isinstance(self.decider, RulesDecider):
+            return "luật viết tay (rules, không dùng LLM)"
+        return f"LLM `{self.decider.name}` (1 lần gọi, output theo JSON Schema)"
 
     @property
     def vlm_mode(self) -> str:
@@ -107,26 +100,18 @@ class DemoService:
         where = os.getenv("VLM_BASE_URL") or "OpenAI API"
         return f"VLM `{self.extractor.model}` ({where})"
 
+    @property
+    def rag_mode(self) -> str:
+        return "hybrid BM25 + dense (RRF)" if self.retriever.vectors is not None else "BM25"
+
     def mode_markdown(self) -> str:
         upload = "có" if self.extractor else "không (cần đặt VLM_MODEL)"
         return (f"**Đọc hóa đơn:** {self.vlm_mode}  \n"
-                f"**Ra quyết định:** {self.agent_mode}  \n"
+                f"**Tìm quy chế (RAG):** {self.rag_mode}, {len(self.retriever.chunks)} điều khoản  \n"
+                f"**Ra quyết định:** {self.decider_mode}  \n"
                 f"**Tải ảnh của bạn lên:** {upload}")
 
     # ---- running a review ---------------------------------------------------------------
-    def _reader(self, use_vlm: bool):
-        async def read(store: ClaimStore, claim_id: str):
-            c = store.claims[claim_id]
-            if c.get("invoice") is not None and not use_vlm:
-                return await oracle_reader(store, claim_id)
-            if self.extractor is None:
-                raise ToolError("no vision model configured (set VLM_MODEL)")
-            result = await self.extractor.extract(store.image_path(claim_id))
-            if result.invoice is None:
-                raise ToolError(f"could not read the invoice: {result.error}")
-            return result.invoice
-        return read
-
     async def run(self, *, sample_id: str | None, image: Image.Image | None, employee: str, category: str,
                   note: str, amount: int, submitted_at: str, use_vlm: bool = False) -> dict:
         """Review one claim. With sample_id, the sample's invoice is used and the form overrides its fields;
@@ -153,64 +138,34 @@ class DemoService:
                 raise ValueError(f"không có claim mẫu {sample_id}")
             claim_id = sample_id
             store.claims[claim_id].update(fields)
-            source = "VLM đọc ảnh mẫu" if use_vlm and self.extractor else "nhãn gốc của claim mẫu (oracle)"
-            if use_vlm and not self.extractor:
-                use_vlm = False
         else:
             claim_id = f"C{next(self._ids)}"
             path = Path(tempfile.gettempdir()) / "vidoc_demo" / f"{claim_id}.jpg"
             path.parent.mkdir(parents=True, exist_ok=True)
             image.convert("RGB").save(path, "JPEG", quality=92)
             store.claims[claim_id] = {"claim_id": claim_id, **fields, "image": str(path)}
-            source = f"VLM `{self.extractor.model}` đọc ảnh tải lên"
+            use_vlm = True
 
-        server = build_server(store, self._reader(use_vlm), self.retriever)
-        queue = DeferToQueue()
-        async with Client(server) as mcp:
-            run = await review(await build_agent(self.llm, mcp, confirmer=queue), claim_id)
-
-        session = Session(store, server, claim_id)
-        session.pending = [{"id": i, "tool": a.tool, "arguments": a.arguments, "status": "pending"}
-                           for i, a in enumerate(queue.queued)]
+        r = await review(store, claim_id, retriever=self.retriever, decider=self.decider,
+                         extractor=self.extractor, use_vlm=use_vlm)
+        if r.error:
+            raise ValueError(f"không đọc được hóa đơn: {r.error}")
         key = f"{claim_id}-{len(self.sessions)}"
-        self.sessions[key] = session
+        self.sessions[key] = Session(store, r)
+        return {"session": key, **r.to_dict()}
 
-        inv = store.extracted.get(claim_id)
-        final = run.final or {}
-        refs = list(dict.fromkeys(final.get("policy_refs", []) +
-                                  [r for a in session.pending for r in a["arguments"].get("policy_refs", [])]))
-        return {
-            "session": key,
-            "claim_id": claim_id,
-            "invoice_source": source,
-            "decision": final.get("decision"),
-            "summary": final.get("summary"),
-            "stop_reason": run.stop_reason,
-            "policy": [self.policy_section(r) for r in refs],
-            "invoice": inv.model_dump() if inv else None,
-            "problems": check(inv) if inv else [],
-            "pending": session.pending,
-            "events": [{"step": e.step, "tool": e.tool, "outcome": e.outcome, "result": e.result[:300]}
-                       for e in run.events],
-            "latency_ms": round(run.latency_ms),
-        }
-
-    def policy_section(self, ref: str) -> dict:
-        chunk = next((c for c in self.retriever.chunks if c.id == ref), None)
-        return {"id": ref, "title": chunk.title if chunk else "(không tìm thấy trong quy chế)",
-                "text": chunk.text if chunk else ""}
-
-    async def confirm(self, session_key: str, action_id: int) -> dict:
-        """Apply a proposed decision. The server's hard rules run now and can still refuse it."""
+    async def confirm(self, session_key: str) -> dict:
+        """Apply the proposed decision. The hard checks run again and can still refuse it."""
         s = self.sessions.get(session_key)
-        if s is None or not 0 <= action_id < len(s.pending) or s.pending[action_id]["status"] != "pending":
-            raise ValueError("không có hành động nào đang chờ xác nhận")
-        a = s.pending[action_id]
-        async with Client(s.server) as mcp:
-            result = await mcp.call_tool(a["tool"], a["arguments"])
-        text = result.content[0].text if result.content else ""
-        a["status"] = "failed" if result.is_error else "done"
-        return {"status": a["status"], "result": text, "decision": s.store.decisions.get(s.claim_id)}
+        if s is None or s.status != "pending":
+            raise ValueError("không có quyết định nào đang chờ xác nhận")
+        try:
+            out = apply(s.store, s.review)
+            s.status = "done"
+            return {"ok": True, **out}
+        except Refused as exc:
+            s.status = "failed"
+            return {"ok": False, "error": str(exc)}
 
 
 # ---- rendering (plain functions, easy to test) ------------------------------------------
@@ -219,28 +174,37 @@ def money(n) -> str:
 
 
 def render_decision(r: dict) -> str:
-    if not r["decision"]:
-        return (f"### ⛔ Agent không đưa ra quyết định\nLý do dừng: `{r['stop_reason']}`. "
-                "Xem nhật ký công cụ bên dưới.")
-    reasons = [a["arguments"]["reason"] for a in r["pending"] if a["arguments"].get("reason")]
     lines = [f"## {DECISION_LABEL.get(r['decision'], r['decision'])}",
              f"**Claim:** `{r['claim_id']}` · **Hóa đơn đọc từ:** {r['invoice_source']} · "
-             f"**Thời gian:** {r['latency_ms']} ms", "", "**Lý do**"]
-    for text in dict.fromkeys(reasons + ([r["summary"]] if r["summary"] else [])):
-        lines.append(f"- {text}")
-    for p in r["problems"]:
-        lines.append(f"- Kiểm tra số học: {p}")
+             f"**Quyết định bởi:** {r['decided_by']}", "", "**Lý do**"]
+    lines += [f"- {t}" for t in r["reasons"]]
+    if r["policy_refs"]:
+        lines += ["", "**Trích dẫn:** " + ", ".join(f"`{x}`" for x in r["policy_refs"])]
+    if r["guard_note"]:
+        lines += ["", f"🛡️ Guardrail đã sửa quyết định của mô hình: {r['guard_note']}"]
+    t = r["timings_ms"]
+    lines += ["", f"<small>Thời gian: đọc hóa đơn {t.get('extract', 0)} ms · kiểm tra {t.get('check', 0)} ms · "
+                  f"RAG {t.get('retrieve', 0)} ms · quyết định {t.get('decide', 0)} ms"
+                  + (f" · {r['tokens']} token" if r["tokens"] else "") + "</small>"]
     return "\n".join(lines)
 
 
+def render_checks(r: dict) -> str:
+    rows = [f"| {'✅' if c['passed'] else '❌'} | {CHECK_LABEL.get(c['name'], c['name'])} | {c['detail']} | "
+            f"`{c['ref'].split('#')[1]}` |" for c in r["checks"]]
+    return "\n".join(["| | Kiểm tra | Chi tiết | Mục |", "|---|---|---|---|", *rows])
+
+
 def render_policy(r: dict) -> str:
-    if not r["policy"]:
-        return "_Không có điều khoản nào được trích dẫn._"
+    if not r["clauses"]:
+        return "_Không tìm thấy điều khoản nào._"
+    cited = set(r["policy_refs"])
     out = []
-    for p in r["policy"]:
+    for p in sorted(r["clauses"], key=lambda p: p["id"] not in cited):
+        mark = "📌 " if p["id"] in cited else ""
         quote = "\n".join("> " + line for line in p["text"].strip().splitlines())
-        out.append(f"**`{p['id']}` · {p['title']}**\n\n{quote}" if quote else f"**`{p['id']}`** {p['title']}")
-    return "\n\n".join(out)
+        out.append(f"{mark}**`{p['id']}` · {p['title']}**\n\n{quote}")
+    return ("📌 = được trích dẫn trong quyết định\n\n" if cited else "") + "\n\n".join(out)
 
 
 def render_invoice(inv: dict | None) -> str:
@@ -258,19 +222,6 @@ def render_invoice(inv: dict | None) -> str:
         f"Cộng tiền hàng **{money(inv['subtotal'])}** · VAT {inv.get('vat_rate') or 0}% "
         f"**{money(inv['vat_amount'])}** · Tổng **{money(inv['total'])}**",
     ])
-
-
-def render_pending(r: dict) -> str:
-    if not r["pending"]:
-        return "_Agent không đề xuất hành động nào._"
-    out = []
-    for a in r["pending"]:
-        args = {k: v for k, v in a["arguments"].items() if k != "claim_id"}
-        out.append(f"**#{a['id']} `{a['tool']}`** ({a['status']})  \n`{json.dumps(args, ensure_ascii=False)}`")
-    head = ("Hành động ghi dữ liệu chỉ được đề xuất, **chưa thực hiện**. Bấm xác nhận để áp dụng; "
-            "luật cứng trên server vẫn có thể từ chối." if any(a["status"] == "pending" for a in r["pending"])
-            else "Đã xử lý xong các hành động đề xuất.")
-    return head + "\n\n" + "\n\n".join(out)
 
 
 # ---- UI ---------------------------------------------------------------------------------
@@ -291,39 +242,32 @@ def build_ui(service: DemoService):
 
     async def on_run(cid, image_path, employee, category, note, amount, submitted_at, use_vlm):
         try:
-            image = None
-            if not cid and image_path:
-                image = Image.open(image_path)
+            image = Image.open(image_path) if not cid and image_path else None
             r = await service.run(sample_id=cid or None, image=image, employee=employee or "", category=category,
                                   note=note or "", amount=amount, submitted_at=(submitted_at or "").strip(),
                                   use_vlm=bool(use_vlm))
         except ValueError as exc:
             raise gr.Error(str(exc))
-        has_pending = any(a["status"] == "pending" for a in r["pending"])
-        return (render_decision(r), render_policy(r), render_invoice(r["invoice"]), render_pending(r),
-                [[e["step"], e["tool"], e["outcome"], e["result"]] for e in r["events"]],
-                {"session": r["session"], "action": r["pending"][0]["id"] if r["pending"] else None},
-                gr.update(visible=has_pending, interactive=has_pending), "")
+        return (render_decision(r), render_invoice(r["invoice"]), render_checks(r), render_policy(r),
+                r["session"], gr.update(visible=True, interactive=True), "")
 
-    async def on_confirm(state):
-        if not state or state.get("action") is None:
-            raise gr.Error("Chưa có hành động nào để xác nhận")
+    async def on_confirm(key):
+        if not key:
+            raise gr.Error("Chưa có quyết định nào để xác nhận")
         try:
-            res = await service.confirm(state["session"], state["action"])
+            res = await service.confirm(key)
         except ValueError as exc:
             raise gr.Error(str(exc))
-        if res["status"] == "done":
-            msg = f"✅ Đã áp dụng. Trạng thái claim: **{res['decision']['action']}**.  \n`{res['result']}`"
+        if res["ok"]:
+            msg = f"✅ Đã ghi nhận: claim `{res['claim_id']}` → **{res['status']}**."
         else:
-            msg = f"⛔ Server từ chối thực hiện:  \n`{res['result']}`"
-        return msg, render_pending({"pending": service.sessions[state["session"]].pending}), \
-            gr.update(interactive=False)
+            msg = f"⛔ Hệ thống từ chối ghi: {res['error']}"
+        return msg, gr.update(interactive=False)
 
     with gr.Blocks(title="ViDoc demo") as ui:
         gr.Markdown("# ViDoc · Duyệt đề nghị thanh toán chi phí\n"
-                    "Tải ảnh hóa đơn (hoặc chọn claim mẫu), nhập thông tin đề nghị, bấm **Chạy duyệt**. "
-                    "Agent đọc hóa đơn, kiểm tra số học và sổ cái, tra quy chế rồi đề xuất quyết định "
-                    "kèm điều khoản trích dẫn. Quyết định chỉ được ghi khi bạn bấm xác nhận.")
+                    "Pipeline cố định: **đọc hóa đơn → kiểm tra bằng code → tìm quy chế (RAG) → quyết định → "
+                    "người xác nhận**. Không có gì được ghi vào sổ cái cho tới khi bạn bấm xác nhận.")
         gr.Markdown(service.mode_markdown())
         with gr.Row():
             with gr.Column(scale=1):
@@ -342,19 +286,17 @@ def build_ui(service: DemoService):
                 submitted = gr.Textbox(label="Ngày nộp (YYYY-MM-DD)", value=c["submitted_at"])
                 run_btn = gr.Button("Chạy duyệt", variant="primary")
         decision = gr.Markdown()
+        confirm_btn = gr.Button("Xác nhận và ghi quyết định", variant="secondary", visible=False)
+        confirm_out = gr.Markdown()
         with gr.Row():
             with gr.Column():
-                gr.Markdown("### Điều khoản quy chế được trích dẫn")
-                policy = gr.Markdown()
-            with gr.Column():
-                gr.Markdown("### Hóa đơn đã đọc")
+                gr.Markdown("### 1. Hóa đơn đã đọc")
                 invoice = gr.Markdown()
-        gr.Markdown("### Hành động chờ xác nhận")
-        pending = gr.Markdown()
-        confirm_btn = gr.Button("Xác nhận hành động", variant="secondary", visible=False)
-        confirm_out = gr.Markdown()
-        with gr.Accordion("Nhật ký gọi công cụ (MCP)", open=False):
-            events = gr.Dataframe(headers=["bước", "công cụ", "kết quả", "chi tiết"], wrap=True)
+                gr.Markdown("### 2. Kiểm tra bằng code")
+                checks = gr.Markdown()
+            with gr.Column():
+                gr.Markdown("### 3. Điều khoản tìm được (RAG)")
+                policy = gr.Markdown()
         state = gr.State()
 
         def on_upload(path, cid):
@@ -364,8 +306,8 @@ def build_ui(service: DemoService):
         sample.change(pick_sample, sample, [image, employee, category, note, amount, submitted])
         image.upload(on_upload, [image, sample], sample)
         run_btn.click(on_run, [sample, image, employee, category, note, amount, submitted, use_vlm],
-                      [decision, policy, invoice, pending, events, state, confirm_btn, confirm_out])
-        confirm_btn.click(on_confirm, state, [confirm_out, pending, confirm_btn])
+                      [decision, invoice, checks, policy, state, confirm_btn, confirm_out])
+        confirm_btn.click(on_confirm, state, [confirm_out, confirm_btn])
     return ui
 
 

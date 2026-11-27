@@ -1,4 +1,4 @@
-"""Build the expense-claim scenarios used by the agent eval.
+"""Build the expense-claim scenarios used by the decision eval.
 
 Each scenario is a claim (employee, category, amount, note) plus an invoice
 image rendered from a known invoice, and the decision the policy requires.
