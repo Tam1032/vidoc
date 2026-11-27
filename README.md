@@ -39,7 +39,7 @@ flowchart LR
 
 | Part | State |
 |---|---|
-| Synthetic data, schema checks, RAG, MCP server, agent, API | Done, covered by 19 tests |
+| Synthetic data, schema checks, RAG, MCP server, agent, API, demo UI | Done, covered by 26 tests |
 | Retrieval eval, agent eval with rules baseline | Run here, numbers below |
 | Serving client + benchmark | Tested against `scripts/fake_vlm_server.py` (same API as vLLM) |
 | LoRA training, merge, vLLM compose | Written, **not run yet**: needs a CUDA GPU |
@@ -56,6 +56,30 @@ python -m vidoc.evals.agent --model rules    # 20 claim scenarios, rules baselin
 # agent with an LLM (any OpenAI-compatible endpoint)
 LLM_MODEL=gpt-4.1-mini LLM_API_KEY=sk-... python -m vidoc.evals.agent --model env
 ```
+
+## Demo UI (Gradio)
+
+Upload an invoice photo (or pick one of the 20 sample claims), fill in the claim,
+and see the decision, the policy sections it cites, the invoice as read, and the
+proposed action waiting for your confirmation.
+
+```bash
+uv sync --extra demo
+uv run python -m vidoc.demo          # http://127.0.0.1:7860  (--share for a public link)
+```
+
+The page states which mode is running:
+
+| Setting | Invoice reading | Decision |
+|---|---|---|
+| nothing set | sample claims only, from their ground-truth labels | hand-coded rules |
+| `VLM_MODEL=gpt-4.1-mini`, `VLM_API_KEY=sk-...` | your uploads (and samples, if ticked) read by the hosted model | hand-coded rules |
+| `VLM_BASE_URL=http://localhost:8001/v1`, `VLM_MODEL=vidoc` | the fine-tuned model on vLLM | |
+| `LLM_MODEL=gpt-4.1-mini`, `LLM_API_KEY=sk-...` | | LLM agent over MCP |
+
+Settings can also go in a `.env` file in the repository root. Leave `VLM_BASE_URL`
+empty to use the OpenAI API. If a provider rejects the JSON Schema response format,
+set `VLM_GUIDED=0`.
 
 ## Fine-tune and serve (GPU)
 
