@@ -6,7 +6,7 @@ import random
 import httpx
 import pytest
 
-from vidoc.evals import RAG_GOLDEN, ROOT, evaluate, run_case, summarize
+from vidoc.evals import RAG_GOLDEN, ROOT, aggregate, evaluate, field_scores, run_case, summarize
 from vidoc.extract import Extractor, parse_invoice
 from vidoc.pipeline import (ClaimStore, Decision, LLMDecider, Refused, RulesDecider, apply, guard, review,
                             run_checks)
@@ -80,6 +80,16 @@ async def test_extractor_sends_schema_and_image():
     assert r.invoice and r.invoice.total == label()["total"] and r.completion_tokens == 300
     assert seen["response_format"]["json_schema"]["schema"]["title"] == "Invoice"
     assert seen["messages"][0]["content"][0]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+
+
+def test_extraction_scores():
+    gold = label()
+    pred = dict(gold, total=gold["total"] + 1000, items=gold["items"][:-1])
+    s = field_scores(gold, pred)
+    assert not s["fields"]["total"] and s["fields"]["seller_name"] and not s["key_fields_ok"]
+    assert 0 < s["item_f1"] < 1 or len(gold["items"]) == 1
+    rep = aggregate([(gold, Invoice(**gold), 100.0), (gold, None, 200.0)])
+    assert rep["valid_json_rate"] == 0.5 and rep["key_fields_all_correct"] == 0.5 and rep["field_accuracy"]["total"] == 0.5
 
 
 # --- policy retrieval (RAG) ---

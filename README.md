@@ -46,6 +46,23 @@ their labels) and the hand-coded rules decide. Put keys in `.env` (see
 
 Decision eval with the LLM: `uv run python -m vidoc.evals decisions --decider env`.
 
+### Read invoices with a local model (Ollama)
+
+A 3-4B vision model fits a 6 GB GPU. No fine-tuning: measure zero-shot first.
+
+```bash
+ollama pull qwen2.5vl:3b
+# .env
+VLM_BASE_URL=http://localhost:11434/v1
+VLM_MODEL=qwen2.5vl:3b
+VLM_API_KEY=ollama
+
+uv run python -m vidoc.evals extract      # field accuracy on the 20 sample invoices
+uv run python -m vidoc.demo               # uploads are now read by the local model
+```
+
+If the server rejects the JSON Schema response format, set `VLM_GUIDED=0`.
+
 ## Design notes
 
 **A pipeline, not an agent.** The steps never change from claim to claim, so
@@ -85,7 +102,7 @@ vidoc/
   extract.py    vision model client (JSON Schema output)
   rag.py        chunking, BM25, dense, RRF
   pipeline.py   claim store, checks, retrieval, decision, guard, apply
-  evals.py      retrieval and decision evals
+  evals.py      retrieval, extraction and decision evals
   api.py        FastAPI with a confirmation queue
   demo.py       Gradio demo
   synth.py      synthetic invoice images (used to build the sample data)
