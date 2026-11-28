@@ -3,7 +3,7 @@ import inspect
 import pytest
 
 from vidoc.rag import Retriever
-from vidoc.store import ClaimStore
+from vidoc.pipeline import ClaimStore
 
 
 @pytest.fixture

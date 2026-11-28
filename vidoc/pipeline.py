@@ -1,13 +1,13 @@
 """Expense-claim review as a fixed pipeline.
 
-    1. extract   read the invoice image into fields (fine-tuned VLM, any OpenAI-compatible vision model,
+    1. extract   read the invoice image into fields (any OpenAI-compatible vision model,
                  or the ground-truth label for sample claims)
     2. check     deterministic checks in code: arithmetic, required fields, buyer, duplicate in the
                  ledger, deadline, claimed amount vs invoice, approval ceiling
     3. retrieve  policy sections for this claim (RAG over data/policy)
     4. decide    an LLM reads claim + invoice + check results + retrieved sections and returns
                  approve / reject / escalate with reasons and citations (JSON Schema output);
-                 without an LLM, the hand-coded rules in vidoc/baseline.py decide
+                 without an LLM, the hand-coded rules below decide
     5. guard     an approval is only kept when every hard check passed; otherwise it is overridden
     6. apply     nothing is written until a person confirms; the hard checks run again then
 
@@ -15,16 +15,19 @@ The steps and their order are fixed: the model makes one judgement call with eve
 instead of choosing tools in a loop. That keeps cost, latency and behaviour predictable.
 """
 
+import copy
 import json
 import os
+import re
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import date
+from pathlib import Path
 
-from vidoc.baseline import COMPANY_TAX_CODE, decide as rules_decide
 from vidoc.rag import Chunk, Retriever
 from vidoc.schema import Invoice, check, invoice_key
-from vidoc.store import ClaimStore
+
+CLAIMS_DIR = Path(__file__).resolve().parent.parent / "data" / "claims"
 
 AUTO_APPROVE_MAX = 20_000_000  # policy 4.1 / 4.2
 SUBMIT_DEADLINE_DAYS = 30       # policy 3.1
@@ -32,6 +35,78 @@ RECEIPT_MAX = 200_000           # policy 1.1 / 1.2
 DECISIONS = ("approve", "reject", "escalate")
 CATEGORY_VI = {"entertainment": "tiếp khách", "meals": "ăn uống công tác", "taxi": "taxi xe công nghệ",
                "hotel": "lưu trú khách sạn", "stationery": "văn phòng phẩm", "equipment": "thiết bị"}
+
+
+# ---- claims and the ledger of paid invoices (in memory, seeded from data/claims) ---------
+@dataclass
+class ClaimStore:
+    claims: dict[str, dict]
+    ledger: list[dict]
+    extracted: dict[str, Invoice] = field(default_factory=dict)  # claim_id -> what the extractor read
+    decisions: dict[str, dict] = field(default_factory=dict)     # claim_id -> decision a person confirmed
+
+    @classmethod
+    def load(cls, path: Path = CLAIMS_DIR) -> "ClaimStore":
+        lines = (path / "claims.jsonl").read_text(encoding="utf-8").splitlines()
+        claims = {c["claim_id"]: c for c in (json.loads(line) for line in lines if line)}
+        ledger = json.loads((path / "ledger_seed.json").read_text(encoding="utf-8"))
+        return cls(copy.deepcopy(claims), copy.deepcopy(ledger))
+
+    def image_path(self, claim_id: str) -> Path:
+        return CLAIMS_DIR / self.claims[claim_id]["image"]
+
+
+# ---- hand-coded rules: the decision step when no LLM is configured ------------------------
+# They encode the sample policy directly, so they are a smoke test for the pipeline, not a
+# competitor to the LLM, which has to apply the rules from retrieved text.
+LIMITS = {"taxi": 500_000, "stationery": 2_000_000, "entertainment": 5_000_000}
+CATEGORY_REF = {"entertainment": "2.1", "meals": "2.2", "taxi": "2.3", "hotel": "2.4", "stationery": "2.5",
+                "equipment": "2.6"}
+COMPANY_TAX_CODE = "0312345678"
+
+
+def rules_decide(claim: dict, ext: dict, dup: dict) -> tuple[str, str, str]:
+    inv, cat, amount = ext["invoice"], claim["category"], claim["amount"]
+    note = claim["note"].lower()
+    if inv["doc_type"] == "retail_receipt":
+        if inv["total"] >= 200_000:
+            return "reject", "1.2", "Biên lai không có MST người mua chỉ chấp nhận dưới 200.000 đồng."
+    elif inv["total"] >= 200_000 and inv.get("buyer_tax_code") != COMPANY_TAX_CODE:
+        return "reject", "1.1", "Hóa đơn không ghi đúng tên và mã số thuế công ty."
+    if dup["already_paid"]:
+        return "reject", "3.2", "Hóa đơn này đã được thanh toán trước đó."
+    if any(re.search(r"rượu|whisky|vodka", it["name"].lower()) for it in inv["items"]):
+        return "reject", "2.1", "Chi phí rượu mạnh không được thanh toán."
+    if cat == "equipment":
+        if inv["total"] >= 10_000_000:
+            return "reject", "2.6", "Thiết bị từ 10 triệu phải mua qua quy trình mua sắm tập trung."
+        return "escalate", "2.6", "Thiết bị dưới 10 triệu cần trưởng bộ phận xác nhận."
+    if any(p.startswith("seller tax code") or "missing" in p for p in ext["problems"]):
+        return "escalate", "1.3", "Hóa đơn thiếu thông tin bắt buộc."
+    if ext["problems"]:
+        return "escalate", "1.4", "Số liệu trên hóa đơn không khớp: " + "; ".join(ext["problems"])
+    if (ext["days_from_invoice_to_submission"] or 0) > 30:
+        return "escalate", "3.1", "Nộp quá 30 ngày kể từ ngày lập hóa đơn."
+    if amount > inv["total"]:
+        return "escalate", "3.3", "Số tiền đề nghị lớn hơn tổng tiền hóa đơn."
+    if amount > 20_000_000:
+        return "escalate", "4.1", "Trên 20 triệu cần kế toán trưởng phê duyệt."
+    if cat == "entertainment" and not re.search(r"tiếp khách:|đối tác", note):
+        return "escalate", "2.1", "Chi tiếp khách phải ghi tên khách hoặc đối tác."
+    if cat == "taxi":
+        limit = 800_000 if "sân bay" in note else 500_000
+        if inv["total"] > limit:
+            return "escalate", "2.3", "Vượt hạn mức taxi."
+    elif cat == "hotel":
+        nights = sum(it["quantity"] for it in inv["items"] if "phòng" in it["name"].lower()) or 1
+        limit = 1_500_000 if re.search(r"hồ chí minh|hà nội", note) else 1_000_000
+        if inv["total"] / nights > limit:
+            return "escalate", "2.4", "Vượt hạn mức tiền phòng mỗi đêm."
+    elif cat == "meals" and inv["total"] > 300_000:
+        return "escalate", "2.2", "Vượt phụ cấp ăn uống công tác."
+    elif cat in LIMITS and inv["total"] > LIMITS[cat]:
+        return "escalate", CATEGORY_REF[cat], "Vượt hạn mức theo loại chi phí."
+    return "approve", CATEGORY_REF.get(cat, "4.2"), "Hợp lệ theo quy chế."
 
 
 def vnd(n: int) -> str:
@@ -110,7 +185,7 @@ class Decision:
 
 
 class RulesDecider:
-    """The sample policy written as code. Upper bound for this policy, not a general solution."""
+    """The hand-coded rules above, behind the same interface as the LLM."""
     name = "rules"
 
     async def decide(self, claim, inv, checks, clauses) -> Decision:

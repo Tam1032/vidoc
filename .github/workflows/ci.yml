@@ -13,16 +13,8 @@ jobs:
         with: { python-version: "3.12" }
       - run: pip install -e '.[dev]'
       - run: pytest -q
-      - run: python -m vidoc.evals.retrieval
-      # Full pipeline (checks -> RAG -> decision -> guard) with the hand-coded rules: catches regressions.
-      - run: python -m vidoc.evals.decisions
-      # Serving path (client, structured output, benchmark) against a stand-in for vLLM.
-      - name: serving smoke test
-        run: |
-          python -m vidoc.synth --n 40 --out data/synth
-          uvicorn scripts.fake_vlm_server:app --port 8001 &
-          sleep 3
-          python serving/benchmark.py --n 20 --concurrency 1 4 --model fake
+      - run: python -m vidoc.evals rag
+      - run: python -m vidoc.evals decisions
 
   eval-decisions-llm:
     runs-on: ubuntu-latest
@@ -37,7 +29,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: pip install -e .
-      - run: python -m vidoc.evals.decisions --decider env
+      - run: python -m vidoc.evals decisions --decider env
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: decision-eval, path: reports/ }

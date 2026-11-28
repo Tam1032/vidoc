@@ -9,7 +9,7 @@ Modes, shown at the top of the page so nobody mistakes one for another:
                                         model such as gpt-4.1-mini when VLM_BASE_URL is empty)
                       not set        -> only sample claims work, read from their ground-truth labels
     decision          LLM_MODEL set  -> one structured-output LLM call over the checks and retrieved policy
-                      not set        -> the hand-coded policy rules (vidoc/baseline.py)
+                      not set        -> the hand-coded policy rules (vidoc/pipeline.py)
 
 Settings come from the environment or a `.env` file in the repository root.
 The core (`DemoService`) has no Gradio dependency so it is tested on its own.
@@ -24,9 +24,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from vidoc.pipeline import Refused, Review, RulesDecider, apply, decider_from_env, review
+from vidoc.pipeline import CLAIMS_DIR, ClaimStore, Refused, Review, RulesDecider, apply, decider_from_env, review
 from vidoc.rag import Retriever, openai_embedder
-from vidoc.store import CLAIMS_DIR, ClaimStore
 
 ROOT = Path(__file__).resolve().parent.parent
 

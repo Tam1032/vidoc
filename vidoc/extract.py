@@ -1,9 +1,7 @@
 """Invoice extraction with a vision-language model behind an OpenAI-compatible API.
 
-The same code calls the self-hosted fine-tuned model on vLLM, the base model,
-or a hosted model, so the eval compares them on equal terms. Output is forced
-into the Invoice JSON Schema (vLLM structured outputs / OpenAI json_schema) and
-then validated with pydantic.
+The same code calls OpenAI, a local Ollama or a vLLM server. Output is forced
+into the Invoice JSON Schema (structured outputs) and then validated with pydantic.
 """
 
 import base64

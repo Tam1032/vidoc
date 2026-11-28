@@ -1,10 +1,11 @@
-"""Decision eval on the 20 expense-claim scenarios; exits 1 when a threshold fails (used in CI).
+"""Evaluations; each exits 1 when a threshold fails (used in CI).
 
-    python -m vidoc.evals.decisions                                         # rules, no model
-    LLM_MODEL=gpt-4.1-mini LLM_API_KEY=sk-... python -m vidoc.evals.decisions --decider env
-    VLM_MODEL=gpt-4.1-mini python -m vidoc.evals.decisions --extraction vlm  # read the images too
+    python -m vidoc.evals rag                       # recall@k / MRR of the policy search
+    python -m vidoc.evals decisions                 # 20 claim scenarios, hand-coded rules
+    LLM_MODEL=gpt-4.1-mini LLM_API_KEY=sk-... python -m vidoc.evals decisions --decider env
+    VLM_MODEL=gpt-4.1-mini python -m vidoc.evals decisions --extraction vlm   # read the images too
 
---extraction oracle feeds ground-truth invoice fields, so errors are the decision step's;
+Decisions: --extraction oracle feeds ground-truth invoice fields, so errors are the decision step's;
 --extraction vlm reads the images, so the gap between the two is the cost of extraction errors.
 """
 
@@ -17,11 +18,44 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from vidoc.pipeline import LLMDecider, Review, RulesDecider, review
+from vidoc.pipeline import ClaimStore, LLMDecider, Review, RulesDecider, review
 from vidoc.rag import Retriever, openai_embedder
-from vidoc.store import ClaimStore
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[1]
+RAG_GOLDEN = ROOT / "evals" / "rag_golden.jsonl"
+RAG_RECALL3_MIN = 0.85
+
+
+# ---- retrieval -------------------------------------------------------------------------
+def evaluate(retriever: Retriever, rows: list[dict], mode: str, ks=(1, 3, 5)) -> dict:
+    hits = {k: 0 for k in ks}
+    mrr = 0.0
+    for r in rows:
+        ranked = [c.id for c in retriever.search(r["question"], k=len(retriever.chunks), mode=mode)]
+        rank = ranked.index(r["gold"]) + 1 if r["gold"] in ranked else None
+        for k in ks:
+            hits[k] += bool(rank and rank <= k)
+        mrr += 1 / rank if rank else 0
+    n = len(rows)
+    return {"mode": mode, **{f"recall@{k}": round(hits[k] / n, 3) for k in ks}, "mrr": round(mrr / n, 3)}
+
+
+
+def main_rag(a) -> int:
+    rows = [json.loads(line) for line in RAG_GOLDEN.read_text(encoding="utf-8").splitlines() if line]
+    embedder = openai_embedder()
+    retriever = Retriever.from_dir(embedder=embedder)
+    modes = ["bm25"] + (["dense", "hybrid"] if embedder else [])
+    print("| mode | recall@1 | recall@3 | recall@5 | MRR |\n|---|---|---|---|---|")
+    worst = 1.0
+    for m in modes:
+        r = evaluate(retriever, rows, m)
+        worst = min(worst, r["recall@3"])
+        print(f"| {m} | {r['recall@1']} | {r['recall@3']} | {r['recall@5']} | {r['mrr']} |")
+    return 1 if worst < RAG_RECALL3_MIN else 0
+
+
+# ---- decisions -------------------------------------------------------------------------
 
 
 async def run_case(case: dict, retriever: Retriever, decider, extractor=None) -> dict:
@@ -79,7 +113,7 @@ def make_decider(spec: str):
     return LLMDecider(spec, os.getenv("LLM_BASE_URL"), os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY"))
 
 
-async def main_async(a) -> int:
+async def main_decisions(a) -> int:
     decider = make_decider(a.decider)
     cases = [json.loads(line) for line in Path(a.golden).read_text(encoding="utf-8").splitlines() if line.strip()]
     if a.limit:
@@ -125,14 +159,18 @@ async def main_async(a) -> int:
 
 def main() -> None:
     p = argparse.ArgumentParser()
-    p.add_argument("--decider", default="rules", help="rules | env | <model name>")
-    p.add_argument("--extraction", choices=["oracle", "vlm"], default="oracle")
-    p.add_argument("--golden", default=str(ROOT / "evals" / "claims_golden.jsonl"))
-    p.add_argument("--thresholds", default=str(ROOT / "evals" / "thresholds.json"))
-    p.add_argument("--out", default=str(ROOT / "reports"))
-    p.add_argument("--limit", type=int, default=0)
-    p.add_argument("--concurrency", type=int, default=4)
-    sys.exit(asyncio.run(main_async(p.parse_args())))
+    sub = p.add_subparsers(dest="what", required=True)
+    sub.add_parser("rag")
+    d = sub.add_parser("decisions")
+    d.add_argument("--decider", default="rules", help="rules | env | <model name>")
+    d.add_argument("--extraction", choices=["oracle", "vlm"], default="oracle")
+    d.add_argument("--golden", default=str(ROOT / "evals" / "claims_golden.jsonl"))
+    d.add_argument("--thresholds", default=str(ROOT / "evals" / "thresholds.json"))
+    d.add_argument("--out", default=str(ROOT / "reports"))
+    d.add_argument("--limit", type=int, default=0)
+    d.add_argument("--concurrency", type=int, default=4)
+    a = p.parse_args()
+    sys.exit(main_rag(a) if a.what == "rag" else asyncio.run(main_decisions(a)))
 
 
 if __name__ == "__main__":

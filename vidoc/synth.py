@@ -1,7 +1,7 @@
 """Synthetic Vietnamese invoices and receipts with exact labels.
 
-Real scanned invoices with field labels are scarce, so training and the first
-evals use generated ones: VAT invoices (hóa đơn GTGT) and retail receipts,
+Real scanned invoices with field labels are scarce, so the sample claims
+use generated ones: VAT invoices (hóa đơn GTGT) and retail receipts,
 rendered with varied layouts and degraded like phone photos (rotation, blur,
 noise, JPEG). Mix in real data (e.g. MC-OCR 2021 receipts) before trusting
 any accuracy number.

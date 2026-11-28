@@ -1,13 +1,14 @@
-"""The Gradio demo's core (no Gradio needed): sample claims, uploads, confirmation, honest mode labels."""
+"""App layer: the Gradio demo's core (no Gradio needed) and the HTTP API."""
 
+import httpx
 import pytest
 from PIL import Image
 
+from vidoc.api import create_app
 from vidoc.demo import DemoService, render_checks, render_decision, render_invoice, render_policy
 from vidoc.extract import Extraction
-from vidoc.pipeline import RulesDecider
+from vidoc.pipeline import ClaimStore, RulesDecider
 from vidoc.schema import Invoice
-from vidoc.store import ClaimStore
 
 
 class FakeExtractor:
@@ -91,3 +92,29 @@ async def test_bad_input(svc):
         await svc.run(**form(sample_id="C0001", submitted_at="21/10/2026"))
     with pytest.raises(ValueError):
         await svc.run(**form(sample_id="C0001", category="party"))
+
+
+# --- HTTP API ---
+
+@pytest.fixture
+async def api():
+    app = create_app(decider=RulesDecider())
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://api") as c:
+            yield c, app
+
+
+async def test_review_waits_for_confirmation(api):
+    client, app = api
+    out = (await client.post("/claims/C0001/review")).json()
+    assert out["decision"] == "approve" and out["policy_refs"] and app.state.store.decisions == {}
+    assert (await client.get("/reviews")).json()["items"][0]["claim_id"] == "C0001"
+    done = await client.post(f"/reviews/{out['id']}/confirm")
+    assert done.status_code == 200 and app.state.store.decisions["C0001"]["action"] == "approved"
+    assert (await client.post(f"/reviews/{out['id']}/confirm")).status_code == 404
+
+
+async def test_extract_needs_vlm(api):
+    client, _ = api
+    r = await client.post("/extract", files={"file": ("a.jpg", b"x", "image/jpeg")})
+    assert r.status_code == 503

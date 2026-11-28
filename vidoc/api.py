@@ -14,10 +14,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, UploadFile
 from PIL import Image
 
-from vidoc.pipeline import Refused, apply, decider_from_env, review
+from vidoc.pipeline import ClaimStore, Refused, apply, decider_from_env, review
 from vidoc.rag import Retriever, openai_embedder
 from vidoc.schema import check
-from vidoc.store import ClaimStore
 
 log = logging.getLogger("vidoc.api")
 
