@@ -179,8 +179,9 @@ async def test_llm_decider_gets_everything_in_one_call_and_is_guarded(store, ret
 
 async def test_apply_writes_only_after_confirmation_and_rechecks(store, retriever):
     r = await review(store, "C0001", retriever=retriever)
-    assert r.decision == "approve" and store.decisions == {} and len(store.ledger) == 1
-    assert apply(store, r)["status"] == "approved" and len(store.ledger) == 2
+    paid = len(store.ledger)
+    assert r.decision == "approve" and store.decisions == {}
+    assert apply(store, r)["status"] == "approved" and len(store.ledger) == paid + 1
     with pytest.raises(Refused):
         apply(store, r)  # already decided
     # Same invoice under another claim: now a duplicate, so an approval is refused at apply time.
@@ -195,7 +196,7 @@ async def test_apply_writes_only_after_confirmation_and_rechecks(store, retrieve
 # --- full eval with the hand-coded rules ---
 
 async def test_rules_full_eval(retriever):
-    cases = [json.loads(l) for l in (ROOT / "evals" / "claims_golden.jsonl").read_text(encoding="utf-8").splitlines() if l]
+    cases = [json.loads(l) for l in (ROOT / "evals" / "claims_dev.jsonl").read_text(encoding="utf-8").splitlines() if l]
     rows = [await run_case(c, retriever, RulesDecider()) for c in cases]
     s = summarize(rows)
     assert s["decision_accuracy"] == 1.0 and s["unsafe_approvals"] == 0 and s["errors"] == 0
@@ -210,3 +211,18 @@ def test_guided_schema_requires_every_field():
     assert s["properties"]["seller_tax_code"]["type"] == "string"
     inv = parse_invoice(json.dumps(dict(label(), buyer_tax_code="", invoice_series="None")))
     assert inv.buyer_tax_code is None and inv.invoice_series is None
+
+
+def test_dev_and_test_splits_do_not_overlap(store):
+    ids = {s: {json.loads(l)["claim_id"] for l in (ROOT / "evals" / f"claims_{s}.jsonl").read_text(encoding="utf-8").splitlines() if l}
+           for s in ("dev", "test")}
+    assert len(ids["dev"]) == 50 and len(ids["test"]) == 100 and not ids["dev"] & ids["test"]
+    assert ids["dev"] | ids["test"] == set(store.claims)
+    assert all(store.claims[c]["split"] == s for s in ids for c in ids[s])
+
+
+def test_confidence_interval():
+    from vidoc.evals import wilson
+    lo, hi = wilson(90, 100)
+    assert 0.82 < lo < 0.84 and 0.94 < hi < 0.96
+    assert wilson(0, 30)[0] == 0.0

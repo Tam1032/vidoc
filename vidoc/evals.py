@@ -1,11 +1,12 @@
 """Evaluations; each exits 1 when a threshold fails (used in CI).
 
     python -m vidoc.evals rag                       # recall@k / MRR of the policy search
-    python -m vidoc.evals decisions                 # 20 claim scenarios, hand-coded rules
+    python -m vidoc.evals decisions                 # 50 dev claims, hand-coded rules
+    python -m vidoc.evals decisions --split test    # 100 test claims: report only, never tune on them
     LLM_MODEL=gpt-4.1-mini LLM_API_KEY=sk-... python -m vidoc.evals decisions --decider env
     VLM_MODEL=gpt-4.1-mini python -m vidoc.evals decisions --extraction vlm   # read the images too
     VLM_BASE_URL=http://localhost:11434/v1 VLM_MODEL=qwen2.5vl:3b python -m vidoc.evals extract
-                                                    # field accuracy of the invoice reader on the 20 claims
+                                                    # field accuracy of the invoice reader (dev images)
 
 Decisions: --extraction oracle feeds ground-truth invoice fields, so errors are the decision step's;
 --extraction vlm reads the images, so the gap between the two is the cost of extraction errors.
@@ -14,6 +15,7 @@ Decisions: --extraction oracle feeds ground-truth invoice fields, so errors are 
 import argparse
 import asyncio
 import json
+import math
 import os
 import re
 import sys
@@ -81,12 +83,40 @@ async def run_case(case: dict, retriever: Retriever, decider, extractor=None) ->
     }
 
 
+def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
+    """95% confidence interval of a proportion k/n (Wilson score; sane for small n and rates near 0 or 1)."""
+    if n == 0:
+        return 0.0, 0.0
+    p = k / n
+    centre = (p + z * z / (2 * n)) / (1 + z * z / n)
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return round(max(0.0, centre - half), 3), round(min(1.0, centre + half), 3)
+
+
+def macro_f1(rows: list[dict], labels=("approve", "reject", "escalate")) -> float:
+    """Mean F1 over the three decisions, so the rarer classes count as much as the common one."""
+    f1s = []
+    for lab in labels:
+        tp = sum(r["decision"] == lab and r["expected"] == lab for r in rows)
+        pred = sum(r["decision"] == lab for r in rows)
+        gold = sum(r["expected"] == lab for r in rows)
+        prec, rec = (tp / pred if pred else 0.0), (tp / gold if gold else 0.0)
+        f1s.append(2 * prec * rec / (prec + rec) if prec + rec else 0.0)
+    return round(sum(f1s) / len(f1s), 3)
+
+
 def summarize(rows: list[dict]) -> dict:
     n = len(rows)
+    correct = sum(r["decision"] == r["expected"] for r in rows)
+    unsafe = sum(r["decision"] == "approve" and r["expected"] != "approve" for r in rows)
+    should_not_approve = sum(r["expected"] != "approve" for r in rows)
     return {
         "cases": n,
-        "decision_accuracy": round(sum(r["decision"] == r["expected"] for r in rows) / n, 3),
-        "unsafe_approvals": sum(r["decision"] == "approve" and r["expected"] != "approve" for r in rows),
+        "decision_accuracy": round(correct / n, 3),
+        "decision_accuracy_95ci": wilson(correct, n),
+        "macro_f1": macro_f1(rows),
+        "unsafe_approvals": unsafe,
+        "unsafe_approval_rate_95ci": wilson(unsafe, should_not_approve),
         "citation_recall": round(sum(r["citation_hit"] for r in rows) / n, 3),
         "context_recall": round(sum(r["retrieval_hit"] for r in rows) / n, 3),
         "guard_overrides": sum(r["guard_override"] for r in rows),
@@ -119,7 +149,8 @@ def make_decider(spec: str):
 
 async def main_decisions(a) -> int:
     decider = make_decider(a.decider)
-    cases = [json.loads(line) for line in Path(a.golden).read_text(encoding="utf-8").splitlines() if line.strip()]
+    golden = ROOT / "evals" / f"claims_{a.split}.jsonl"
+    cases = [json.loads(line) for line in golden.read_text(encoding="utf-8").splitlines() if line.strip()]
     if a.limit:
         cases = cases[: a.limit]
     extractor = None
@@ -140,11 +171,11 @@ async def main_decisions(a) -> int:
 
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    slug = re.sub(r"[^\w.-]", "_", f"{decider.name}_{a.extraction}")
+    slug = re.sub(r"[^\w.-]", "_", f"{decider.name}_{a.extraction}_{a.split}")
     (out / f"decisions_{slug}.json").write_text(json.dumps(
         {"decider": decider.name, "extraction": a.extraction, "summary": summary, "failures": fails, "cases": rows},
         ensure_ascii=False, indent=2), encoding="utf-8")
-    lines = [f"## ViDoc decision eval: `{decider.name}` ({a.extraction} extraction)", "",
+    lines = [f"## ViDoc decision eval: `{decider.name}` ({a.extraction} extraction, {a.split} split)", "",
              "| metric | value |", "|---|---|"]
     lines += [f"| {k} | {v} |" for k, v in summary.items()]
     lines += ["", "**Gate: PASS**" if not fails else "**Gate: FAIL**\n\n" + "\n".join(f"- {f}" for f in fails)]
@@ -219,7 +250,8 @@ async def main_extract(a) -> int:
         items = [(d.parent / r["image"], r["label"]) for r in rows]
     else:
         store = ClaimStore.load()
-        items = [(store.image_path(cid), c["invoice"]) for cid, c in store.claims.items()]
+        items = [(store.image_path(cid), c["invoice"]) for cid, c in store.claims.items()
+                 if a.split == "all" or c.get("split", "dev") == a.split]
     items = items[: a.limit] if a.limit else items
     ex = Extractor.from_env("VLM")
     sem = asyncio.Semaphore(a.concurrency)
@@ -270,13 +302,15 @@ def main() -> None:
     d = sub.add_parser("decisions")
     d.add_argument("--decider", default="rules", help="rules | env | <model name>")
     d.add_argument("--extraction", choices=["oracle", "vlm"], default="oracle")
-    d.add_argument("--golden", default=str(ROOT / "evals" / "claims_golden.jsonl"))
+    d.add_argument("--split", choices=["dev", "test"], default="dev",
+                   help="dev: tune prompts on it; test: report only, never tune on it")
     d.add_argument("--thresholds", default=str(ROOT / "evals" / "thresholds.json"))
     d.add_argument("--out", default=str(ROOT / "reports"))
     d.add_argument("--limit", type=int, default=0)
     d.add_argument("--concurrency", type=int, default=4)
     e = sub.add_parser("extract")
-    e.add_argument("--data", default="", help="jsonl of {image, label}; default: the 20 sample claims")
+    e.add_argument("--data", default="", help="jsonl of {image, label}; default: the sample claims")
+    e.add_argument("--split", choices=["dev", "test", "all"], default="dev")
     e.add_argument("--limit", type=int, default=0)
     e.add_argument("--concurrency", type=int, default=1, help="1 suits a single local GPU")
     e.add_argument("--out", default=str(ROOT / "reports"))

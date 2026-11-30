@@ -29,12 +29,12 @@ works with OpenAI, a local Ollama or a vLLM server.
 uv sync --extra dev --extra demo
 uv run python -m pytest -q
 uv run python -m vidoc.evals rag          # recall@k / MRR of the policy search
-uv run python -m vidoc.evals decisions    # 20 claim scenarios, hand-coded rules
+uv run python -m vidoc.evals decisions    # 50 dev claims, hand-coded rules (--split test: 100 more)
 uv run python -m vidoc.demo               # Gradio UI on http://127.0.0.1:7860
 uv run uvicorn vidoc.api:app --port 8400  # HTTP API
 ```
 
-With nothing configured, the demo works on the 20 sample claims (invoices from
+With nothing configured, the demo works on the 150 sample claims (invoices from
 their labels) and the hand-coded rules decide. Put keys in `.env` (see
 `.env.example`) to switch on the models; the page always says which mode runs:
 
@@ -57,7 +57,7 @@ VLM_BASE_URL=http://localhost:11434/v1
 VLM_MODEL=qwen2.5vl:3b
 VLM_API_KEY=ollama
 
-uv run python -m vidoc.evals extract      # field accuracy on the 20 sample invoices
+uv run python -m vidoc.evals extract      # field accuracy on the 50 dev invoices
 uv run python -m vidoc.demo               # uploads are now read by the local model
 ```
 
@@ -89,10 +89,13 @@ rejects it anyway because the buyer is another company.
 Retrieval, 18 hand-written questions: BM25 Recall@1 0.778, Recall@3 0.889,
 Recall@5 0.944, MRR 0.837.
 
-Decisions, 20 claim scenarios (5 approve, 6 reject, 9 needs review), each built
-so the correct answer is known. The hand-coded rules score 1.00 (a ceiling and a
-regression test, since they encode this policy directly). The LLM run needs an
-API key and has not been done yet.
+Decisions: 150 claim scenarios, each built to break at most one rule so the correct
+answer is known. **dev** (50: 12 approve, 14 reject, 24 needs review) is for tuning
+prompts; **test** (100: 29 / 28 / 43, ten of them hand-written in other wording and
+15 with harder photos) is only run to report. Results are given as percentages with a
+95% confidence interval; macro-F1 weighs the three outcomes equally, and an approval
+of a claim that should not be approved counts as unsafe. The hand-coded rules score
+100% on both (a ceiling and a regression test, since they encode this policy directly).
 
 ## Layout
 
@@ -107,7 +110,7 @@ vidoc/
   demo.py       Gradio demo
   synth.py      synthetic invoice images (used to build the sample data)
 scripts/make_claims.py   rebuilds data/claims
-data/         sample policy (fictional company) and 20 claims with images
-evals/        golden sets and thresholds
+data/         sample policy (fictional company) and 150 claims with images
+evals/        golden sets (claims_dev, claims_test, rag_golden) and thresholds
 tests/        test_core.py (pipeline), test_app.py (demo and API)
 ```

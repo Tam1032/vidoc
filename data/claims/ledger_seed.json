@@ -4,5 +4,47 @@
     "claim_id": "C0099",
     "amount": 1386000,
     "paid_at": "2026-10-05"
+  },
+  {
+    "invoice_key": "0301112223|1C26TAA|00010133",
+    "claim_id": "P0001",
+    "amount": 919600,
+    "paid_at": "2026-10-23"
+  },
+  {
+    "invoice_key": "0313334445|1C26TAA|00010433",
+    "claim_id": "P0002",
+    "amount": 455400,
+    "paid_at": "2026-11-08"
+  },
+  {
+    "invoice_key": "0302223334|1C26TAA|00050066",
+    "claim_id": "P0003",
+    "amount": 566500,
+    "paid_at": "2026-11-12"
+  },
+  {
+    "invoice_key": "0313334445|1C26TAA|00050252",
+    "claim_id": "P0004",
+    "amount": 1526800,
+    "paid_at": "2026-11-13"
+  },
+  {
+    "invoice_key": "0301112223|1C26TAA|00051147",
+    "claim_id": "P0005",
+    "amount": 1064800,
+    "paid_at": "2026-11-05"
+  },
+  {
+    "invoice_key": "0302223334|1C26TAA|00051487",
+    "claim_id": "P0006",
+    "amount": 3282400,
+    "paid_at": "2026-09-21"
+  },
+  {
+    "invoice_key": "0313334445|1C26TAA|00051604",
+    "claim_id": "P0007",
+    "amount": 1083500,
+    "paid_at": "2026-10-22"
   }
 ]
