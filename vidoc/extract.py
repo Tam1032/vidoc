@@ -64,7 +64,7 @@ class Extraction:
 
 class Extractor:
     def __init__(self, model: str, base_url: str | None = None, api_key: str | None = None,
-                 guided: bool = True, max_tokens: int = 1500, http_client=None):
+                 guided: bool = True, max_tokens: int = 4096, http_client=None):
         from openai import AsyncOpenAI
 
         self.model = model
@@ -77,7 +77,8 @@ class Extractor:
     def from_env(cls, prefix: str = "VLM") -> "Extractor":
         return cls(os.environ[f"{prefix}_MODEL"], os.getenv(f"{prefix}_BASE_URL"),
                    os.getenv(f"{prefix}_API_KEY") or os.getenv("OPENAI_API_KEY"),
-                   guided=os.getenv(f"{prefix}_GUIDED", "1") == "1")
+                   guided=os.getenv(f"{prefix}_GUIDED", "1") == "1",
+                   max_tokens=int(os.getenv(f"{prefix}_MAX_TOKENS", "4096")))
 
     async def extract(self, image: Image.Image | str | Path) -> Extraction:
         kwargs = {"model": self.model, "messages": messages_for(image), "temperature": 0,

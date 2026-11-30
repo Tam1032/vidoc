@@ -172,8 +172,15 @@ def run_checks(claim: dict, inv: Invoice, ledger: list[dict]) -> list[Check]:
 
 
 # ---- 3. retrieve --------------------------------------------------------------------------
+DECISION_RULES = ("4.2", "4.3")  # policy sections: auto-approval and rejection rules
+
+
 def retrieve(retriever: Retriever, claim: dict, checks: list[Check], k: int = 2) -> list[Chunk]:
-    """One query per concern: the category's limit, document validity, deadlines, and each failed check."""
+    """One query per concern: the category's limit, document validity, deadlines, and each failed check.
+
+    The decision rules themselves (when to send to accounting, when to reject) apply to every claim,
+    so they are always included instead of left to search.
+    """
     cat = CATEGORY_VI.get(claim["category"], claim["category"])
     queries = [f"hạn mức {cat} {claim['note']}", "hóa đơn GTGT tên mã số thuế người mua biên lai",
                "thời hạn nộp hóa đơn trùng số tiền đề nghị", "duyệt tự động thẩm quyền phê duyệt"]
@@ -184,6 +191,7 @@ def retrieve(retriever: Retriever, claim: dict, checks: list[Check], k: int = 2)
             if ch.id not in seen:
                 seen.add(ch.id)
                 out.append(ch)
+    out += [ch for ch in retriever.chunks if ch.id.split("#")[-1] in DECISION_RULES and ch.id not in seen]
     return out
 
 
