@@ -208,5 +208,5 @@ def test_guided_schema_requires_every_field():
     s = json_schema()
     assert set(s["required"]) == set(s["properties"])
     assert s["properties"]["seller_tax_code"]["type"] == "string"
-    inv = parse_invoice(json.dumps(dict(label(), buyer_tax_code="", invoice_series="")))
+    inv = parse_invoice(json.dumps(dict(label(), buyer_tax_code="", invoice_series="None")))
     assert inv.buyer_tax_code is None and inv.invoice_series is None

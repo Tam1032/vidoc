@@ -55,7 +55,12 @@ def json_schema() -> dict:
 def from_model_output(data: dict) -> Invoice:
     """Validate model output; empty strings in optional text fields mean 'not on the document'."""
     optional = {n for n, f in Invoice.model_fields.items() if not f.is_required() and f.annotation == (str | None)}
-    return Invoice.model_validate({k: (None if k in optional and v == "" else v) for k, v in data.items()})
+    empty = {"", "none", "null", "n/a", "không có"}
+    data = {k: (None if k in optional and isinstance(v, str) and v.strip().lower() in empty else v)
+            for k, v in data.items()}
+    if data.get("doc_type") == "retail_receipt" and not data.get("vat_rate"):
+        data["vat_rate"] = None  # receipts carry no VAT rate; models write 0
+    return Invoice.model_validate(data)
 
 
 def describe_fields() -> str:
