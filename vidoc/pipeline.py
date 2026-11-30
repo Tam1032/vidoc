@@ -222,6 +222,13 @@ Quyết định một trong:
 - escalate: cần người xem xét (vượt hạn mức loại chi phí, sai số học, thiếu thông tin, nộp trễ, số tiền lớn hơn hóa đơn,
   cần chữ ký trưởng bộ phận, thiếu tên khách khi tiếp khách, trên 20 triệu)
 - approve: chỉ khi mọi điều khoản áp dụng đều thỏa (4.2)
+
+Cách quyết định, theo thứ tự:
+1. Có kiểm tra không đạt với if_failed = "reject" -> reject.
+2. Có kiểm tra không đạt với if_failed = "escalate" -> escalate. Không reject chỉ vì kiểm tra loại này.
+3. Mọi kiểm tra đều đạt: đọc điều khoản của loại chi phí. Vượt hạn mức, thiếu tên khách, thiếu phê duyệt
+   hoặc không chắc điều khoản có được thỏa không -> escalate. Khoản bị quy chế cấm thanh toán -> reject.
+4. Chỉ approve khi chắc chắn mọi điều khoản đều thỏa. Khi phân vân giữa approve và escalate, chọn escalate.
 Tự kiểm tra hạn mức theo loại chi phí từ điều khoản được cung cấp. Trích dẫn đúng id điều khoản (vd expense_policy#2.3),
 chỉ dùng id có trong danh sách. Lý do viết bằng tiếng Việt, ngắn gọn, gửi được cho nhân viên."""
 
@@ -258,7 +265,8 @@ class LLMDecider:
         return json.dumps({
             "claim": public,
             "invoice": inv.model_dump(),
-            "checks": [{"name": c.name, "passed": c.passed, "detail": c.detail, "policy": c.ref} for c in checks],
+            "checks": [{"name": c.name, "passed": c.passed, "detail": c.detail, "policy": c.ref,
+                        "if_failed": c.on_fail} for c in checks],
             "policy_sections": [{"id": c.id, "title": c.title, "text": c.text} for c in clauses],
         }, ensure_ascii=False, indent=1)
 
