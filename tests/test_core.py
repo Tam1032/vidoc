@@ -270,3 +270,11 @@ def test_qdrant_hybrid_with_fake_embedder():
 
     q = QdrantRetriever(qdrant_chunks(), embedder=embed)
     assert q.search("đi taxi ra sân bay", k=1, mode="hybrid")[0].id == "expense_policy#2.3"
+
+
+def test_amending_quotes_stay_in_their_clause_and_appendices_are_separate():
+    from vidoc.rag import split_legal
+    cs = {c.id: c for c in split_legal(LEGAL / "QC-02-2026.txt")}
+    assert set(cs) == {"QC-02-2026#D1", "QC-02-2026#D2", "QC-02-2026#PLI"}
+    assert "1.200.000" in cs["QC-02-2026#D1"].text and "Bãi bỏ khoản 3" in cs["QC-02-2026#D1"].text
+    assert cs["QC-02-2026#PLI"].meta["phu_luc"] and "Ghi chú" not in cs["QC-02-2026#PLI"].text

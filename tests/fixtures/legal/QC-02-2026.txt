@@ -1,0 +1,14 @@
+SO_HIEU: 02/2026/QC-ABC
+TINH_TRANG: Còn hiệu lực
+---
+Điều 1. Sửa đổi Quy chế 05/2026/QC-ABC
+1. Sửa đổi khoản 1 Điều 4 như sau:
+“1. Chi tiếp khách được thanh toán tối đa 6.000.000 đồng cho mỗi lần tiếp khách.
+2. Không quá 1.200.000 đồng cho mỗi người.”.
+2. Bãi bỏ khoản 3 Điều 5.
+Điều 2. Hiệu lực thi hành
+Quy chế này có hiệu lực từ ngày 01/06/2026.
+Phụ lục I
+Mẫu số 01. Bảng kê chi phí không có hóa đơn
+STT | Nội dung | Số tiền
+[1] Ghi chú của văn bản hợp nhất.

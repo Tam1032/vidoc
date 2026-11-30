@@ -82,13 +82,48 @@ def read_legal(path: Path) -> tuple[dict, list[str]]:
     return meta, body
 
 
+PHU_LUC = re.compile(r"^(?:Phụ lục|PHỤ LỤC)(?:\s+([IVXLC0-9]+[A-Z]?(?:\.[A-Z0-9]+)?))?\s*$")
+FOOTNOTE = re.compile(r"^\[\d+\]\s")
+QUOTE_END = re.compile(r"[”\"][.;,]*$")
+
+
 def split_legal(path: Path, max_words: int = MAX_WORDS, min_words: int = MIN_WORDS) -> list[Chunk]:
+    """Chunks of one legal text. Quoted amending text (a paragraph starting with “ up to its closing ”)
+    stays inside the Khoản that quotes it; appendices and forms become their own chunks; footnotes of
+    consolidated texts ([1] ...) are dropped; any chunk still too long is cut into windows."""
     meta, body = read_legal(path)
     doc, code = meta.get("so_hieu", path.stem), path.stem
-    articles, chuong, art, khoan = [], "", None, None
+    articles, appendices, chuong, art, khoan, quoted = [], [], "", None, None, False
+
+    def add_text(line):
+        if khoan is None:
+            art["intro"].append(line)
+        elif khoan["diem"]:
+            khoan["diem"][-1][1] += " " + line
+        else:
+            khoan["lead"] += " " + line
+
     for raw in body:
         line = raw.strip()
         if not line:
+            continue
+        if FOOTNOTE.match(line):
+            break                                   # notes of a consolidated text come last
+        if (m := PHU_LUC.match(line)) and not quoted:
+            appendices.append({"so": m.group(1) or str(len(appendices) + 1), "lines": []})
+            continue
+        if appendices:
+            appendices[-1]["lines"].append(line)
+            continue
+        if quoted and (m := DIEU.match(line)) and art and m.group(1) == str(int(re.sub(r"\D", "", art["so"]) or 0) + 1):
+            quoted = False                          # an unclosed quote: the next article ends it
+        if quoted:                                  # inside text quoted by an amending document
+            add_text(line)
+            quoted = not QUOTE_END.search(line)
+            continue
+        if line.startswith("“") and art is not None:
+            add_text(line)
+            quoted = not QUOTE_END.search(line)
             continue
         if m := CHUONG.match(line):
             chuong, art, khoan = f"Chương {m.group(1)}" + (f". {m.group(2)}" if m.group(2) else ""), None, None
@@ -105,11 +140,8 @@ def split_legal(path: Path, max_words: int = MAX_WORDS, min_words: int = MIN_WOR
             art["khoan"].append(khoan)
         elif (m := DIEM.match(line)) and khoan is not None:
             khoan["diem"].append([m.group(1), m.group(2)])
-        elif khoan is not None:
-            (khoan["diem"][-1].__setitem__(1, khoan["diem"][-1][1] + " " + line) if khoan["diem"]
-             else khoan.__setitem__("lead", khoan["lead"] + " " + line))
         else:
-            art["intro"].append(line)
+            add_text(line)
 
     def khoan_text(k):
         return " ".join([f"{k['so']}. {k['lead']}"] + [f"{a}) {t}" for a, t in k["diem"]])
@@ -130,8 +162,11 @@ def split_legal(path: Path, max_words: int = MAX_WORDS, min_words: int = MIN_WOR
         for k in khoans:
             kid, kh, text = f"{aid}.K{k['so']}", f"{base} > Khoản {k['so']}", khoan_text(k)
             if len(text.split()) > max_words and k["diem"]:
+                if len(k["lead"].split()) > min_words:
+                    pieces.append(Chunk(kid, title, f"{k['so']}. {k['lead']}", path.name, kh, aid, meta))
                 for letter, t in k["diem"]:
-                    pieces.append(Chunk(f"{kid}.{letter}", title, f"{k['lead']} {letter}) {t}", path.name,
+                    lead = " ".join(k["lead"].split()[:60])
+                    pieces.append(Chunk(f"{kid}.{letter}", title, f"{lead} {letter}) {t}", path.name,
                                         f"{kh} > Điểm {letter}", aid, meta))
             elif len(text.split()) < min_words and pieces and pieces[-1].id.startswith(aid + ".K"):
                 prev = pieces[-1]
@@ -139,6 +174,31 @@ def split_legal(path: Path, max_words: int = MAX_WORDS, min_words: int = MIN_WOR
             else:
                 pieces.append(Chunk(kid, title, text, path.name, kh, aid, meta))
         out += pieces
+    for ap in appendices:
+        pid, title = f"{code}#PL{ap['so']}", f"Phụ lục {ap['so']}"
+        out.append(Chunk(pid, title, " ".join(ap["lines"]), path.name, f"{doc} > {title}", pid,
+                         {**meta, "phu_luc": True}))
+    return unique_ids(c for chunk in out for c in windows(chunk, max_words))
+
+
+def windows(c: Chunk, max_words: int) -> list[Chunk]:
+    """Last resort for text without Khoản/Điểm structure (tables, forms): consecutive windows."""
+    words = c.text.split()
+    if len(words) <= max_words * 3 // 2:
+        return [c]
+    n = math.ceil(len(words) / max_words)
+    size = math.ceil(len(words) / n)
+    return [Chunk(f"{c.id}.p{i + 1}", c.title, " ".join(words[i * size:(i + 1) * size]), c.source,
+                  f"{c.header} (phần {i + 1}/{n})", c.parent, c.meta) for i in range(n)]
+
+
+def unique_ids(chunks) -> list[Chunk]:
+    seen, out = Counter(), []
+    for c in chunks:
+        seen[c.id] += 1
+        if seen[c.id] > 1:
+            c.id = f"{c.id}~{seen[c.id]}"
+        out.append(c)
     return out
 
 
