@@ -229,10 +229,18 @@ async def main_extract(a) -> int:
             r = await ex.extract(path)
             if r.invoice is None:
                 print(f"  {Path(path).name}: invalid output ({r.error})", file=sys.stderr)
-            return gold, r.invoice, r.latency_ms
+            return gold, r.invoice, r.latency_ms, Path(path).name, r.raw
 
-    rep = aggregate(await asyncio.gather(*(one(p, g) for p, g in items)))
+    results = await asyncio.gather(*(one(p, g) for p, g in items))
+    rep = aggregate([r[:3] for r in results])
     rep["model"] = ex.model
+    rep["mistakes"] = []  # every wrong field, with the raw model output, to see why
+    for gold, inv, _, name, raw in results:
+        pred = inv.model_dump() if inv else {}
+        wrong = {f: {"expected": gold.get(f), "got": pred.get(f)}
+                 for f, ok in field_scores(gold, pred)["fields"].items() if not ok} if inv else {}
+        if wrong or inv is None:
+            rep["mistakes"].append({"image": name, "wrong": wrong, "raw": raw})
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     slug = re.sub(r"[^\w.-]", "_", ex.model)
@@ -240,11 +248,18 @@ async def main_extract(a) -> int:
         json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"## Extraction: `{ex.model}` on {rep['n']} invoices\n\n| metric | value |\n|---|---|")
     for k, v in rep.items():
-        if k not in ("field_accuracy", "model"):
+        if k not in ("field_accuracy", "model", "mistakes"):
             print(f"| {k} | {v} |")
     print("\n| field | accuracy |\n|---|---|")
     for f, v in rep["field_accuracy"].items():
         print(f"| {f} | {v} |")
+    for m in rep["mistakes"][: a.show]:
+        print(f"\n{m['image']}:")
+        for f, d in m["wrong"].items():
+            print(f"  {f}: expected {d['expected']!r}, got {d['got']!r}")
+        if not m["wrong"]:
+            print(f"  invalid output: {m['raw'][:300]!r}")
+    print(f"\nAll mistakes and raw outputs: {out / f'extraction_{slug}.json'}")
     return 0
 
 
@@ -265,6 +280,7 @@ def main() -> None:
     e.add_argument("--limit", type=int, default=0)
     e.add_argument("--concurrency", type=int, default=1, help="1 suits a single local GPU")
     e.add_argument("--out", default=str(ROOT / "reports"))
+    e.add_argument("--show", type=int, default=3, help="print the wrong fields of this many invoices")
     a = p.parse_args()
     load_dotenv()
     if a.what == "rag":
