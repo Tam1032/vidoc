@@ -15,7 +15,7 @@ from fastapi import FastAPI, HTTPException, UploadFile
 from PIL import Image
 
 from vidoc.pipeline import ClaimStore, Refused, apply, decider_from_env, load_dotenv, review
-from vidoc.rag import Retriever, openai_embedder
+from vidoc.rag import build_retriever, openai_embedder
 from vidoc.schema import check
 
 log = logging.getLogger("vidoc.api")
@@ -32,7 +32,7 @@ def create_app(decider=None, extractor=None, store: ClaimStore | None = None) ->
         app.state.decider = decider or decider_from_env()
         if app.state.decider.name == "rules":
             log.warning("LLM_MODEL is not set; the hand-coded policy rules decide")
-        app.state.retriever = Retriever.from_dir(embedder=openai_embedder())
+        app.state.retriever = build_retriever(openai_embedder())
         app.state.reviews = []
         yield
 

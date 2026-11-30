@@ -1,0 +1,59 @@
+SO_HIEU: 05/2026/QC-ABC
+LOAI: Quy chế (minh họa)
+NGAY_BAN_HANH: 01/03/2026
+TINH_TRANG: Còn hiệu lực
+---
+QUY CHẾ CHI TIÊU NỘI BỘ
+Số: 05/2026/QC-ABC
+(Ban hành kèm theo Quyết định số 12/QĐ-ABC ngày 01/03/2026 của Tổng Giám đốc Công ty Cổ phần ABC)
+Văn bản minh họa, không phải văn bản pháp luật thật.
+
+Chương I
+QUY ĐỊNH CHUNG
+
+Điều 1. Phạm vi điều chỉnh
+Quy chế này quy định nguyên tắc, hạn mức và thủ tục thanh toán các khoản chi phí phát sinh trong hoạt động sản xuất, kinh doanh của Công ty Cổ phần ABC.
+
+Điều 2. Đối tượng áp dụng
+1. Người lao động ký hợp đồng lao động từ 12 tháng trở lên với Công ty.
+2. Cộng tác viên, thực tập sinh được Công ty cử đi công tác theo quyết định bằng văn bản.
+
+Chương II
+ĐIỀU KIỆN VÀ HẠN MỨC CHI
+
+Điều 3. Điều kiện chung để được thanh toán
+1. Khoản chi được thanh toán khi đáp ứng đồng thời các điều kiện sau:
+a) Khoản chi thực tế phát sinh, liên quan đến hoạt động sản xuất, kinh doanh của Công ty;
+b) Có hóa đơn hợp pháp ghi đúng tên, địa chỉ và mã số thuế của Công ty. Hóa đơn ghi tên cá nhân hoặc tên đơn vị khác không được chấp nhận, trừ trường hợp quy định tại khoản 3 Điều này;
+c) Khoản chi có giá trị từ 20.000.000 đồng trở lên phải thanh toán không dùng tiền mặt, có chứng từ chuyển khoản từ tài khoản của Công ty;
+d) Hồ sơ đề nghị thanh toán được nộp trong vòng 30 ngày kể từ ngày lập hóa đơn.
+2. Hồ sơ nộp sau thời hạn quy định tại điểm d khoản 1 Điều này phải có giải trình bằng văn bản và được Kế toán trưởng phê duyệt.
+3. Đối với khoản chi dưới 200.000 đồng mà người bán không xuất hóa đơn, người lao động lập Bảng kê theo Mẫu 01 tại Phụ lục kèm theo Quy chế này thay cho hóa đơn.
+
+Điều 4. Chi tiếp khách
+1. Chi tiếp khách được thanh toán tối đa 5.000.000 đồng cho mỗi lần tiếp khách, không quá 1.000.000 đồng cho mỗi người tham dự.
+2. Đề nghị thanh toán phải ghi rõ họ tên, chức vụ, đơn vị của khách và mục đích buổi tiếp.
+3. Không thanh toán chi phí rượu mạnh, thuốc lá và các dịch vụ giải trí.
+
+Điều 5. Chi công tác trong nước
+1. Phụ cấp lưu trú được chi theo mức quy định tại Phụ lục kèm theo Quy chế này.
+2. Tiền thuê phòng nghỉ được thanh toán theo hóa đơn thực tế, nhưng không vượt mức tối đa quy định tại Phụ lục.
+3. Bãi bỏ.
+
+Điều 6. Mua sắm văn phòng phẩm và thiết bị
+1. Văn phòng phẩm gồm giấy in, bút, sổ, kẹp tài liệu và vật tư tương tự, được mua tối đa 2.000.000 đồng mỗi lần.
+2. Thiết bị có giá trị từ 10.000.000 đồng trở lên phải có phê duyệt của Trưởng bộ phận trước khi mua.
+
+Chương III
+TỔ CHỨC THỰC HIỆN
+
+Điều 7. Hiệu lực thi hành
+Quy chế này có hiệu lực từ ngày 01/03/2026 và thay thế Quy chế số 02/2024/QC-ABC.
+
+PHỤ LỤC
+MỨC CHI CÔNG TÁC TRONG NƯỚC
+| Địa bàn | Phụ cấp lưu trú (đồng/ngày) | Tiền phòng tối đa (đồng/đêm) |
+|---|---|---|
+| Hà Nội, TP. Hồ Chí Minh | 300.000 | 1.500.000 |
+| Thành phố trực thuộc trung ương khác | 250.000 | 1.200.000 |
+| Các địa bàn còn lại | 200.000 | 1.000.000 |

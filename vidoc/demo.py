@@ -26,7 +26,7 @@ from PIL import Image
 
 from vidoc.pipeline import (CLAIMS_DIR, ClaimStore, Refused, Review, RulesDecider, apply, decider_from_env,
                             load_dotenv, review)
-from vidoc.rag import Retriever, openai_embedder
+from vidoc.rag import Retriever, build_retriever, openai_embedder
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -69,7 +69,7 @@ class DemoService:
             extractor = Extractor.from_env("VLM")
         self.decider = decider or decider_from_env()
         self.extractor = extractor
-        self.retriever = retriever or Retriever.from_dir(embedder=openai_embedder())
+        self.retriever = retriever or build_retriever(openai_embedder())
         self.samples = ClaimStore.load().claims
         self.sessions: dict[str, Session] = {}
         self._ids = itertools.count(9001)
@@ -90,7 +90,8 @@ class DemoService:
 
     @property
     def rag_mode(self) -> str:
-        return "hybrid BM25 + dense (RRF)" if self.retriever.vectors is not None else "BM25"
+        index = "Qdrant" if type(self.retriever).__name__ == "QdrantRetriever" else "in memory"
+        return ("hybrid BM25 + dense (RRF)" if self.retriever.embedder else "BM25") + f", {index}"
 
     def mode_markdown(self) -> str:
         upload = "có" if self.extractor else "không (cần đặt VLM_MODEL)"

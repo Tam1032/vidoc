@@ -1,0 +1,5 @@
+SO_HIEU: 01/2020/QC-ABC
+TINH_TRANG: Hết hiệu lực toàn bộ
+---
+Điều 1. Chi tiếp khách
+Chi tiếp khách được thanh toán tối đa 3.000.000 đồng cho mỗi lần tiếp khách.

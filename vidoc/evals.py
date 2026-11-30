@@ -24,7 +24,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from vidoc.pipeline import ClaimStore, load_dotenv, LLMDecider, Review, RulesDecider, review
-from vidoc.rag import Retriever, openai_embedder
+from vidoc.rag import QdrantRetriever, Retriever, build_retriever, load_chunks, openai_embedder
 from vidoc.schema import FIELDS, Invoice, check
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,15 +49,16 @@ def evaluate(retriever: Retriever, rows: list[dict], mode: str, ks=(1, 3, 5)) ->
 
 def main_rag(a) -> int:
     rows = [json.loads(line) for line in RAG_GOLDEN.read_text(encoding="utf-8").splitlines() if line]
-    embedder = openai_embedder()
-    retriever = Retriever.from_dir(embedder=embedder)
+    embedder, chunks = openai_embedder(), load_chunks()
     modes = ["bm25"] + (["dense", "hybrid"] if embedder else [])
-    print("| mode | recall@1 | recall@3 | recall@5 | MRR |\n|---|---|---|---|---|")
+    print(f"{len(chunks)} chunks")
+    print("| index | mode | recall@1 | recall@3 | recall@5 | MRR |\n|---|---|---|---|---|---|")
     worst = 1.0
-    for m in modes:
-        r = evaluate(retriever, rows, m)
-        worst = min(worst, r["recall@3"])
-        print(f"| {m} | {r['recall@1']} | {r['recall@3']} | {r['recall@5']} | {r['mrr']} |")
+    for name, retriever in (("memory", Retriever(chunks, embedder)), ("qdrant", QdrantRetriever(chunks, embedder))):
+        for m in modes:
+            r = evaluate(retriever, rows, m)
+            worst = min(worst, r["recall@3"])
+            print(f"| {name} | {m} | {r['recall@1']} | {r['recall@3']} | {r['recall@5']} | {r['mrr']} |")
     return 1 if worst < RAG_RECALL3_MIN else 0
 
 
@@ -157,7 +158,7 @@ async def main_decisions(a) -> int:
     if a.extraction == "vlm":
         from vidoc.extract import Extractor
         extractor = Extractor.from_env("VLM")
-    retriever = Retriever.from_dir(embedder=openai_embedder())
+    retriever = build_retriever(openai_embedder())
     sem = asyncio.Semaphore(a.concurrency)
 
     async def one(c):

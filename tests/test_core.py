@@ -226,3 +226,47 @@ def test_confidence_interval():
     lo, hi = wilson(90, 100)
     assert 0.82 < lo < 0.84 and 0.94 < hi < 0.96
     assert wilson(0, 30)[0] == 0.0
+
+
+# --- legal texts and Qdrant ---
+
+LEGAL = ROOT / "tests" / "fixtures" / "legal"
+
+
+def test_legal_texts_split_by_article_then_clause_then_point():
+    from vidoc.rag import split_legal
+    whole = {c.id: c for c in split_legal(LEGAL / "QC-05-2026.txt")}
+    assert "QC-05-2026#D4" in whole and "Chương II. Điều kiện và hạn mức chi" in whole["QC-05-2026#D4"].header
+    assert "Bãi bỏ" not in whole["QC-05-2026#D5"].text and whole["QC-05-2026#D5"].meta["in_force"]
+    small = {c.id: c for c in split_legal(LEGAL / "QC-05-2026.txt", max_words=50, min_words=12)}
+    point = small["QC-05-2026#D3.K1.c"]  # a long Khoản is cut at its Điểm, each keeping the lead-in
+    assert point.text.startswith("Khoản chi được thanh toán khi") and "20.000.000" in point.text
+    assert point.parent == "QC-05-2026#D3" and point.header.endswith("Khoản 1 > Điểm c")
+    assert not split_legal(LEGAL / "QC-01-2020.txt")[0].meta["in_force"]
+
+
+def qdrant_chunks():
+    from vidoc.rag import load_chunks
+    return load_chunks(legal_dir=LEGAL)
+
+
+def test_qdrant_bm25_matches_memory_and_skips_repealed_documents():
+    from vidoc.rag import QdrantRetriever
+    chunks = qdrant_chunks()
+    q, mem = QdrantRetriever(chunks), Retriever(chunks)
+    query = "chi tiếp khách tối đa bao nhiêu mỗi lần"
+    top = [c.id for c in q.search(query, k=3, mode="bm25")]
+    assert "QC-01-2020#D1" not in top and "QC-01-2020#D1" not in [c.id for c in mem.search(query, k=3, mode="bm25")]
+    assert "QC-05-2026#D4" in top
+    assert "QC-01-2020#D1" in [c.id for c in q.search(query, k=len(chunks), mode="bm25", in_force_only=False)]
+
+
+def test_qdrant_hybrid_with_fake_embedder():
+    from vidoc.rag import QdrantRetriever
+    vocab = ["taxi", "sân bay", "khách sạn", "hóa đơn", "thiết bị"]
+
+    def embed(texts):
+        return [[1.0 if w in t.lower() else 0.0 for w in vocab] or [0.0] for t in texts]
+
+    q = QdrantRetriever(qdrant_chunks(), embedder=embed)
+    assert q.search("đi taxi ra sân bay", k=1, mode="hybrid")[0].id == "expense_policy#2.3"
