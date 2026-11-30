@@ -16,13 +16,14 @@ from pathlib import Path
 from PIL import Image
 from pydantic import ValidationError
 
-from vidoc.schema import Invoice, json_schema
+from vidoc.schema import Invoice, describe_fields, from_model_output, json_schema
 
 PROMPT = (
-    "Trích xuất thông tin từ ảnh hóa đơn này và trả về JSON đúng schema. "
-    "Số tiền là số nguyên VND, không có dấu phân cách. Ngày theo dạng YYYY-MM-DD. "
-    "doc_type là 'vat_invoice' nếu là hóa đơn GTGT, 'retail_receipt' nếu là hóa đơn bán lẻ hoặc biên lai. "
-    "Trường nào không có trên ảnh thì để null."
+    "Trích xuất thông tin từ ảnh hóa đơn này. Chỉ trả về một JSON object với đúng các khóa sau:\n"
+    + describe_fields()
+    + "\n\nSố tiền là số nguyên VND, không có dấu phân cách. Ngày theo dạng YYYY-MM-DD. "
+    "Mã số thuế, ký hiệu và số hóa đơn chép đúng từng ký tự, giữ cả số 0 ở đầu. "
+    "Trường chữ nào không có trên ảnh thì để chuỗi rỗng \"\"."
 )
 
 
@@ -48,7 +49,7 @@ def parse_invoice(text: str) -> Invoice:
     m = re.search(r"\{.*\}", text or "", re.DOTALL)
     if not m:
         raise ValueError("no JSON object in model output")
-    return Invoice.model_validate(json.loads(m.group(0)))
+    return from_model_output(json.loads(m.group(0)))
 
 
 @dataclass

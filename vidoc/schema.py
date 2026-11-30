@@ -25,18 +25,45 @@ class Invoice(BaseModel):
     invoice_series: str | None = Field(None, description="ký hiệu, e.g. 1C26TAA")
     invoice_number: str | None = Field(None, description="số hóa đơn")
     issue_date: str = Field(description="YYYY-MM-DD")
-    buyer_name: str | None = None
-    buyer_tax_code: str | None = None
-    items: list[LineItem]
+    buyer_name: str | None = Field(None, description="tên đơn vị mua hàng")
+    buyer_tax_code: str | None = Field(None, description="mã số thuế người mua")
+    items: list[LineItem] = Field(description="dòng hàng: name, quantity, unit_price, amount")
     subtotal: int = Field(description="cộng tiền hàng, before VAT")
     vat_rate: int | None = Field(None, description="thuế suất GTGT in percent")
-    vat_amount: int = 0
+    vat_amount: int = Field(0, description="tiền thuế GTGT, 0 if none")
     total: int = Field(description="tổng tiền thanh toán")
 
 
 def json_schema() -> dict:
-    """Schema for guided decoding (vLLM / OpenAI structured outputs)."""
-    return Invoice.model_json_schema()
+    """Schema for guided decoding (structured outputs).
+
+    Every field is required: with optional fields, a constrained decoder (Ollama, llama.cpp) lets the
+    model skip them, and small models do. Optional text fields become plain strings, "" when absent
+    (turned back into None by `from_model_output`), so the model is never offered null instead of reading.
+    """
+    s = Invoice.model_json_schema()
+    for name, prop in s["properties"].items():
+        types = [t.get("type") for t in prop.get("anyOf", [])]
+        if sorted(types) == ["null", "string"]:
+            prop.pop("anyOf")
+            prop.pop("default", None)
+            prop["type"] = "string"
+    s["required"] = list(s["properties"])
+    return s
+
+
+def from_model_output(data: dict) -> Invoice:
+    """Validate model output; empty strings in optional text fields mean 'not on the document'."""
+    optional = {n for n, f in Invoice.model_fields.items() if not f.is_required() and f.annotation == (str | None)}
+    return Invoice.model_validate({k: (None if k in optional and v == "" else v) for k, v in data.items()})
+
+
+def describe_fields() -> str:
+    """Field list for the prompt: under guided decoding the model never sees the schema itself."""
+    lines = []
+    for name, f in Invoice.model_fields.items():
+        lines.append(f"- {name}" + (f": {f.description}" if f.description else ""))
+    return "\n".join(lines)
 
 
 TAX_CODE = re.compile(r"^\d{10}(-\d{3})?$")
