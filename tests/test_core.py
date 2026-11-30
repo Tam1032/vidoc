@@ -278,3 +278,12 @@ def test_amending_quotes_stay_in_their_clause_and_appendices_are_separate():
     assert set(cs) == {"QC-02-2026#D1", "QC-02-2026#D2", "QC-02-2026#PLI"}
     assert "1.200.000" in cs["QC-02-2026#D1"].text and "Bãi bỏ khoản 3" in cs["QC-02-2026#D1"].text
     assert cs["QC-02-2026#PLI"].meta["phu_luc"] and "Ghi chú" not in cs["QC-02-2026#PLI"].text
+
+
+def test_documents_inside_a_consolidated_text_are_kept_but_not_searched():
+    from vidoc.rag import QdrantRetriever
+    chunks = qdrant_chunks()
+    amended = [c for c in chunks if c.id.startswith("QC-02-2026#")]
+    assert amended and not any(c.meta["searchable"] for c in amended) and all(c.meta["in_force"] for c in amended)
+    for r in (Retriever(chunks), QdrantRetriever(chunks)):
+        assert not any(c.id.startswith("QC-02-2026") for c in r.search("chi tiếp khách 6.000.000 đồng", k=5, mode="bm25"))

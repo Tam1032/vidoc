@@ -57,7 +57,7 @@ def split_markdown(path: Path) -> list[Chunk]:
         num = title.split()[0]
         cid = f"{path.stem}#{num}"
         out.append(Chunk(cid, title, " ".join(l.strip() for l in lines if l.strip()), path.name,
-                         f"Quy chế chi tiêu > {title}", cid, {"so_hieu": path.stem, "in_force": True}))
+                         f"Quy chế chi tiêu > {title}", cid, {"so_hieu": path.stem, "in_force": True, "searchable": True}))
     return out
 
 
@@ -79,6 +79,8 @@ def read_legal(path: Path) -> tuple[dict, list[str]]:
         meta = {m.group(1).lower(): m.group(2).strip() for l in lines[:cut] if (m := META.match(l.strip()))}
         body = lines[cut + 1:]
     meta["in_force"] = not meta.get("tinh_trang", "").lower().startswith("hết hiệu lực toàn bộ")
+    # HOP_NHAT_TAI: the official consolidated text (VBHN) that already contains this document; search that one
+    meta["searchable"] = meta["in_force"] and not meta.get("hop_nhat_tai")
     return meta, body
 
 
@@ -258,7 +260,7 @@ class Retriever:
 
     def search(self, query: str, k: int = 3, mode: str = "hybrid", in_force_only: bool = True) -> list[Chunk]:
         hits = self._search(query, len(self.chunks), mode)
-        return [c for c in hits if c.meta.get("in_force", True) or not in_force_only][:k]
+        return [c for c in hits if c.meta.get("searchable", True) or not in_force_only][:k]
 
     def _search(self, query: str, k: int, mode: str) -> list[Chunk]:
         bm = self.bm25.scores(tokens(query))
@@ -320,12 +322,13 @@ class QdrantRetriever:
                 vec["dense"] = vectors[i]
             points.append(models.PointStruct(id=i, vector=vec, payload={
                 "chunk_id": c.id, "header": c.header, "text": c.text, "parent": c.parent,
-                "so_hieu": c.meta.get("so_hieu", ""), "in_force": bool(c.meta.get("in_force", True))}))
+                "so_hieu": c.meta.get("so_hieu", ""), "in_force": bool(c.meta.get("in_force", True)),
+                "searchable": bool(c.meta.get("searchable", True))}))
         self.client.upsert(self.COLLECTION, points)
 
     def search(self, query: str, k: int = 3, mode: str = "hybrid", in_force_only: bool = True) -> list[Chunk]:
         m = self.m
-        flt = m.Filter(must=[m.FieldCondition(key="in_force", match=m.MatchValue(value=True))]) if in_force_only else None
+        flt = m.Filter(must=[m.FieldCondition(key="searchable", match=m.MatchValue(value=True))]) if in_force_only else None
         idx, val = sparse_vector(query)
         sparse = m.SparseVector(indices=idx, values=val)
         if mode == "bm25" or not self.embedder:

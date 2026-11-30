@@ -22,3 +22,8 @@ a) ...
 Khoản by Điểm (keeping its lead-in sentence), and a very short Khoản joins the previous one.
 A document whose TINH_TRANG starts with "Hết hiệu lực toàn bộ" is indexed but filtered out
 of search. See `tests/fixtures/legal/` for a small example.
+
+A document already contained in an official consolidated text (văn bản hợp nhất) gets the
+line `HOP_NHAT_TAI: <số hiệu VBHN>`; it stays in the index for reference but is not searched,
+so answers cite the consolidated text instead of two near-identical copies. In this set:
+LUAT-KT-88-2015 → 41/VBHN-VPQH, LUAT-TNDN-67-2025 → 113/VBHN-VPQH, ND-320-2025 → 19/VBHN-BTC.

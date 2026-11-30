@@ -1,5 +1,6 @@
 SO_HIEU: 02/2026/QC-ABC
 TINH_TRANG: Còn hiệu lực
+HOP_NHAT_TAI: 09/2026/VBHN-ABC
 ---
 Điều 1. Sửa đổi Quy chế 05/2026/QC-ABC
 1. Sửa đổi khoản 1 Điều 4 như sau:
