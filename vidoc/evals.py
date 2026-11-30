@@ -33,11 +33,11 @@ RAG_RECALL3_MIN = 0.85
 
 
 # ---- retrieval -------------------------------------------------------------------------
-def evaluate(retriever: Retriever, rows: list[dict], mode: str, ks=(1, 3, 5)) -> dict:
+def evaluate(retriever: Retriever, rows: list[dict], mode: str, ks=(1, 3, 5), scope: str | None = None) -> dict:
     hits = {k: 0 for k in ks}
     mrr = 0.0
     for r in rows:
-        ranked = [c.id for c in retriever.search(r["question"], k=len(retriever.chunks), mode=mode)]
+        ranked = [c.id for c in retriever.search(r["question"], k=len(retriever.chunks), mode=mode, scope=scope)]
         rank = ranked.index(r["gold"]) + 1 if r["gold"] in ranked else None
         for k in ks:
             hits[k] += bool(rank and rank <= k)
@@ -52,13 +52,15 @@ def main_rag(a) -> int:
     embedder, chunks = openai_embedder(), load_chunks()
     modes = ["bm25"] + (["dense", "hybrid"] if embedder else [])
     print(f"{len(chunks)} chunks")
-    print("| index | mode | recall@1 | recall@3 | recall@5 | MRR |\n|---|---|---|---|---|---|")
+    print("| index | search in | mode | recall@1 | recall@3 | recall@5 | MRR |\n|---|---|---|---|---|---|---|")
     worst = 1.0
     for name, retriever in (("memory", Retriever(chunks, embedder)), ("qdrant", QdrantRetriever(chunks, embedder))):
-        for m in modes:
-            r = evaluate(retriever, rows, m)
-            worst = min(worst, r["recall@3"])
-            print(f"| {name} | {m} | {r['recall@1']} | {r['recall@3']} | {r['recall@5']} | {r['mrr']} |")
+        for scope in ("policy", None):
+            for m in modes:
+                r = evaluate(retriever, rows, m, scope=scope)
+                if scope == "policy":   # the pipeline searches the policy only; the gate is on that
+                    worst = min(worst, r["recall@3"])
+                print(f"| {name} | {scope or 'all'} | {m} | {r['recall@1']} | {r['recall@3']} | {r['recall@5']} | {r['mrr']} |")
     return 1 if worst < RAG_RECALL3_MIN else 0
 
 

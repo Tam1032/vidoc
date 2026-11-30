@@ -179,7 +179,8 @@ def retrieve(retriever: Retriever, claim: dict, checks: list[Check], k: int = 2)
     """One query per concern: the category's limit, document validity, deadlines, and each failed check.
 
     The decision rules themselves (when to send to accounting, when to reject) apply to every claim,
-    so they are always included instead of left to search.
+    so they are always included instead of left to search. The decision applies the company policy,
+    so only its sections are searched here; legal texts answer questions about the law.
     """
     cat = CATEGORY_VI.get(claim["category"], claim["category"])
     queries = [f"hạn mức {cat} {claim['note']}", "hóa đơn GTGT tên mã số thuế người mua biên lai",
@@ -187,7 +188,7 @@ def retrieve(retriever: Retriever, claim: dict, checks: list[Check], k: int = 2)
     queries += [f"{c.name} {c.detail}" for c in checks if not c.passed]
     seen, out = set(), []
     for q in queries:
-        for ch in retriever.search(q, k=k):
+        for ch in retriever.search(q, k=k, scope="policy"):
             if ch.id not in seen:
                 seen.add(ch.id)
                 out.append(ch)

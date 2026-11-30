@@ -57,7 +57,7 @@ def split_markdown(path: Path) -> list[Chunk]:
         num = title.split()[0]
         cid = f"{path.stem}#{num}"
         out.append(Chunk(cid, title, " ".join(l.strip() for l in lines if l.strip()), path.name,
-                         f"Quy chế chi tiêu > {title}", cid, {"so_hieu": path.stem, "in_force": True, "searchable": True}))
+                         f"Quy chế chi tiêu > {title}", cid, {"so_hieu": path.stem, "in_force": True, "searchable": True, "kind": "policy"}))
     return out
 
 
@@ -81,6 +81,7 @@ def read_legal(path: Path) -> tuple[dict, list[str]]:
     meta["in_force"] = not meta.get("tinh_trang", "").lower().startswith("hết hiệu lực toàn bộ")
     # HOP_NHAT_TAI: the official consolidated text (VBHN) that already contains this document; search that one
     meta["searchable"] = meta["in_force"] and not meta.get("hop_nhat_tai")
+    meta["kind"] = "legal"
     return meta, body
 
 
@@ -258,9 +259,12 @@ class Retriever:
     def from_dir(cls, path: Path = POLICY_DIR, embedder=None, legal_dir: Path = LEGAL_DIR) -> "Retriever":
         return cls(load_chunks(path, legal_dir), embedder)
 
-    def search(self, query: str, k: int = 3, mode: str = "hybrid", in_force_only: bool = True) -> list[Chunk]:
+    def search(self, query: str, k: int = 3, mode: str = "hybrid", in_force_only: bool = True,
+               scope: str | None = None) -> list[Chunk]:
+        """scope: None (everything), "policy" (company policy) or "legal" (legal texts)."""
         hits = self._search(query, len(self.chunks), mode)
-        return [c for c in hits if c.meta.get("searchable", True) or not in_force_only][:k]
+        return [c for c in hits if (c.meta.get("searchable", True) or not in_force_only)
+                and (scope is None or c.meta.get("kind") == scope)][:k]
 
     def _search(self, query: str, k: int, mode: str) -> list[Chunk]:
         bm = self.bm25.scores(tokens(query))
@@ -280,11 +284,16 @@ def embed_all(embedder, texts: list[str], batch: int = 64) -> list[list[float]]:
 
 
 # ---- Qdrant ------------------------------------------------------------------------------------
-def sparse_vector(text: str) -> tuple[list[int], list[float]]:
-    """BM25-style sparse vector: term counts keyed by a stable hash; Qdrant applies IDF (Modifier.IDF)."""
+def sparse_vector(text: str, avg_len: float | None = None, k1: float = 1.5, b: float = 0.75):
+    """BM25 as a sparse vector: Qdrant multiplies by IDF (Modifier.IDF), so a document vector carries
+    the saturated, length-normalised term frequency and a query vector carries 1 per term."""
     import zlib
-    counts = Counter(zlib.crc32(t.encode()) for t in tokens(text))
-    return list(counts), [float(v) for v in counts.values()]
+    toks = tokens(text)
+    counts = Counter(zlib.crc32(t.encode()) for t in toks)
+    if avg_len is None:
+        return list(counts), [1.0] * len(counts)
+    norm = k1 * (1 - b + b * len(toks) / avg_len)
+    return list(counts), [tf * (k1 + 1) / (tf + norm) for tf in counts.values()]
 
 
 class QdrantRetriever:
@@ -314,21 +323,25 @@ class QdrantRetriever:
             vectors_config={"dense": models.VectorParams(size=len(vectors[0]), distance=models.Distance.COSINE)}
             if vectors else {},
             sparse_vectors_config={"bm25": models.SparseVectorParams(modifier=models.Modifier.IDF)})
-        points = []
+        points, avg_len = [], sum(len(tokens(c.index_text)) for c in chunks) / max(1, len(chunks))
         for i, c in enumerate(chunks):
-            idx, val = sparse_vector(c.index_text)
+            idx, val = sparse_vector(c.index_text, avg_len)
             vec = {"bm25": models.SparseVector(indices=idx, values=val)}
             if vectors:
                 vec["dense"] = vectors[i]
             points.append(models.PointStruct(id=i, vector=vec, payload={
                 "chunk_id": c.id, "header": c.header, "text": c.text, "parent": c.parent,
                 "so_hieu": c.meta.get("so_hieu", ""), "in_force": bool(c.meta.get("in_force", True)),
-                "searchable": bool(c.meta.get("searchable", True))}))
+                "searchable": bool(c.meta.get("searchable", True)),
+                "kind": c.meta.get("kind", "policy")}))
         self.client.upsert(self.COLLECTION, points)
 
-    def search(self, query: str, k: int = 3, mode: str = "hybrid", in_force_only: bool = True) -> list[Chunk]:
+    def search(self, query: str, k: int = 3, mode: str = "hybrid", in_force_only: bool = True,
+               scope: str | None = None) -> list[Chunk]:
         m = self.m
-        flt = m.Filter(must=[m.FieldCondition(key="searchable", match=m.MatchValue(value=True))]) if in_force_only else None
+        must = [m.FieldCondition(key="searchable", match=m.MatchValue(value=True))] if in_force_only else []
+        must += [m.FieldCondition(key="kind", match=m.MatchValue(value=scope))] if scope else []
+        flt = m.Filter(must=must) if must else None
         idx, val = sparse_vector(query)
         sparse = m.SparseVector(indices=idx, values=val)
         if mode == "bm25" or not self.embedder:
