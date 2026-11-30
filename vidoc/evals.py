@@ -235,7 +235,8 @@ async def main_extract(a) -> int:
     rep["model"] = ex.model
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    (out / f"extraction_{re.sub(r'[^\w.-]', '_', ex.model)}.json").write_text(
+    slug = re.sub(r"[^\w.-]", "_", ex.model)
+    (out / f"extraction_{slug}.json").write_text(
         json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"## Extraction: `{ex.model}` on {rep['n']} invoices\n\n| metric | value |\n|---|---|")
     for k, v in rep.items():
