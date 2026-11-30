@@ -363,7 +363,10 @@ def build_retriever(embedder=None):
     chunks = load_chunks()
     if os.getenv("VECTOR_DB", "qdrant") == "memory":
         return Retriever(chunks, embedder)
-    return QdrantRetriever(chunks, embedder, os.getenv("QDRANT_LOCATION", ":memory:"))
+    location = os.getenv("QDRANT_LOCATION", ":memory:")
+    # A folder or server keeps the index between runs; QDRANT_REBUILD=1 rebuilds it after the texts change.
+    rebuild = location == ":memory:" or os.getenv("QDRANT_REBUILD") == "1"
+    return QdrantRetriever(chunks, embedder, location, recreate=rebuild)
 
 
 def openai_embedder(model: str | None = None, base_url: str | None = None, api_key: str | None = None):
