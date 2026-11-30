@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, UploadFile
 from PIL import Image
 
-from vidoc.pipeline import ClaimStore, Refused, apply, decider_from_env, review
+from vidoc.pipeline import ClaimStore, Refused, apply, decider_from_env, load_dotenv, review
 from vidoc.rag import Retriever, openai_embedder
 from vidoc.schema import check
 
@@ -86,4 +86,5 @@ def create_app(decider=None, extractor=None, store: ClaimStore | None = None) ->
     return app
 
 
+load_dotenv()
 app = create_app()

@@ -21,7 +21,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from vidoc.pipeline import ClaimStore, LLMDecider, Review, RulesDecider, review
+from vidoc.pipeline import ClaimStore, load_dotenv, LLMDecider, Review, RulesDecider, review
 from vidoc.rag import Retriever, openai_embedder
 from vidoc.schema import FIELDS, Invoice, check
 
@@ -266,6 +266,7 @@ def main() -> None:
     e.add_argument("--concurrency", type=int, default=1, help="1 suits a single local GPU")
     e.add_argument("--out", default=str(ROOT / "reports"))
     a = p.parse_args()
+    load_dotenv()
     if a.what == "rag":
         sys.exit(main_rag(a))
     sys.exit(asyncio.run(main_decisions(a) if a.what == "decisions" else main_extract(a)))

@@ -27,7 +27,21 @@ from pathlib import Path
 from vidoc.rag import Chunk, Retriever
 from vidoc.schema import Invoice, check, invoice_key
 
-CLAIMS_DIR = Path(__file__).resolve().parent.parent / "data" / "claims"
+ROOT = Path(__file__).resolve().parent.parent
+CLAIMS_DIR = ROOT / "data" / "claims"
+
+
+def load_dotenv(path: Path = ROOT / ".env") -> None:
+    """Minimal .env reader; values already in the environment win."""
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
 
 AUTO_APPROVE_MAX = 20_000_000  # policy 4.1 / 4.2
 SUBMIT_DEADLINE_DAYS = 30       # policy 3.1

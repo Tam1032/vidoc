@@ -24,7 +24,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from vidoc.pipeline import CLAIMS_DIR, ClaimStore, Refused, Review, RulesDecider, apply, decider_from_env, review
+from vidoc.pipeline import (CLAIMS_DIR, ClaimStore, Refused, Review, RulesDecider, apply, decider_from_env,
+                            load_dotenv, review)
 from vidoc.rag import Retriever, openai_embedder
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -51,18 +52,6 @@ CHECK_LABEL = {
     "amount_vs_invoice": "Số đề nghị không vượt hóa đơn",
     "approval_ceiling": "Không quá trần duyệt tự động 20 triệu",
 }
-
-
-def load_dotenv(path: Path = ROOT / ".env") -> None:
-    """Minimal .env reader; values already in the environment win."""
-    if not path.exists():
-        return
-    for line in path.read_text(encoding="utf-8").splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, value = line.split("=", 1)
-        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
 @dataclass
