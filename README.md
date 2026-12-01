@@ -10,7 +10,7 @@ person confirms.
 flowchart LR
     I[Invoice photo] --> V[1. read invoice<br/>vision model, JSON Schema output]
     C[Expense claim] --> K
-    V --> K[2. checks in code<br/>arithmetic, buyer, duplicate,<br/>deadline, amount, ceiling]
+    V --> K[2. checks in code<br/>arithmetic, buyer, duplicate,<br/>deadline, amount, ceiling,<br/>category limits]
     L[(Ledger)] --> K
     K --> R[3. retrieve policy<br/>BM25 + optional dense + RRF]
     P[(Policy)] --> R
@@ -72,9 +72,11 @@ they are fixed in code and the model makes one judgement call with everything
 it needs. That is cheaper, repeatable, and each step can be tested on its own.
 
 **Facts in code, judgement in the model.** Arithmetic, buyer tax code,
-duplicates, the 30-day deadline, claimed amount vs invoice and the 20M ceiling
-are computed in code. The model applies the rest (category limits, guest names,
-equipment sign-off) from the retrieved policy text.
+duplicates, the 30-day deadline, claimed amount vs invoice, the 20M ceiling and
+the spending limit of each category are computed in code, and the guard never
+lets an approval pass a failed check. The model judges what needs reading:
+whether a guest is named, whether an item is spirits, and how the checks
+combine into a decision, citing the retrieved policy.
 
 **RAG.** The policy is split at numbered sections, so every chunk is one rule
 with an id to cite. Vietnamese words are often two syllables, so BM25 indexes

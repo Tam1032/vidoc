@@ -168,7 +168,34 @@ def run_checks(claim: dict, inv: Invoice, ledger: list[dict]) -> list[Check]:
               f"đề nghị {vnd(claim['amount'])}, hóa đơn {vnd(total)}", "expense_policy#3.3"),
         Check("approval_ceiling", claim["amount"] <= AUTO_APPROVE_MAX,
               f"{vnd(claim['amount'])} so với trần duyệt tự động 20.000.000 đ", "expense_policy#4.1"),
+        *category_checks(claim, inv),
     ]
+
+
+def category_checks(claim: dict, inv: Invoice) -> list[Check]:
+    """Spending limits of section 2 that are plain numbers. Whether a guest is named, or a purpose is
+    business, stays with the model."""
+    cat, note, total = claim["category"], claim["note"].lower(), inv.total
+    ref = f"expense_policy#{CATEGORY_REF.get(cat, '2')}"
+    if cat == "equipment":
+        if total >= 10_000_000:
+            return [Check("category_limit", False, f"thiết bị {vnd(total)}: từ 10.000.000 đ phải mua tập trung, "
+                          "không hoàn ứng cá nhân", ref, "reject")]
+        return [Check("category_limit", False, f"thiết bị {vnd(total)}: cần trưởng bộ phận xác nhận", ref)]
+    if cat == "taxi":
+        limit, unit = (800_000, "chuyến sân bay") if "sân bay" in note else (500_000, "chuyến nội thành")
+        value = total
+    elif cat == "hotel":
+        nights = sum(it.quantity for it in inv.items if "phòng" in it.name.lower()) or 1
+        limit = 1_500_000 if re.search(r"hồ chí minh|hà nội", note) else 1_000_000
+        value, unit = total / nights, "đêm"
+    elif cat == "meals":
+        limit, value, unit = 300_000, total, "người/ngày"
+    elif cat in LIMITS:
+        limit, value, unit = LIMITS[cat], total, "lần"
+    else:
+        return []
+    return [Check("category_limit", value <= limit, f"{vnd(int(value))} so với hạn mức {vnd(limit)} mỗi {unit}", ref)]
 
 
 # ---- 3. retrieve --------------------------------------------------------------------------

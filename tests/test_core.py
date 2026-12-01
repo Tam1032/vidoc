@@ -130,6 +130,7 @@ def failed(checks):
 @pytest.mark.parametrize("cid,expected", [
     ("C0001", set()), ("C0015", {"duplicate"}), ("C0016", {"arithmetic"}), ("C0017", {"deadline"}),
     ("C0018", {"amount_vs_invoice"}), ("C0020", {"document"}), ("C0007", {"document"}),
+    ("C0050", {"category_limit"}), ("C0042", {"category_limit"}), ("C0003", set()),
 ])
 def test_checks(store, cid, expected):
     c = store.claims[cid]
@@ -287,3 +288,9 @@ def test_documents_inside_a_consolidated_text_are_kept_but_not_searched():
     assert amended and not any(c.meta["searchable"] for c in amended) and all(c.meta["in_force"] for c in amended)
     for r in (Retriever(chunks), QdrantRetriever(chunks)):
         assert not any(c.id.startswith("QC-02-2026") for c in r.search("chi tiếp khách 6.000.000 đồng", k=5, mode="bm25"))
+
+
+def test_equipment_from_10m_is_a_reject_check(store):
+    c = store.claims["C0029"]
+    lim = [x for x in run_checks(c, Invoice.model_validate(c["invoice"]), store.ledger) if x.name == "category_limit"]
+    assert lim and not lim[0].passed and lim[0].on_fail == "reject" and lim[0].ref == "expense_policy#2.6"
