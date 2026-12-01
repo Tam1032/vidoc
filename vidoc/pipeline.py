@@ -268,6 +268,16 @@ Cách quyết định, theo thứ tự:
 Tự kiểm tra hạn mức theo loại chi phí từ điều khoản được cung cấp. Trích dẫn đúng id điều khoản (vd expense_policy#2.3),
 chỉ dùng id có trong danh sách. Lý do viết bằng tiếng Việt, ngắn gọn, gửi được cho nhân viên."""
 
+SYSTEM_NO_CHECKS = SYSTEM.split("Cách quyết định, theo thứ tự:")[0] + """Không có kiểm tra tự động: bạn tự kiểm tra mọi thứ.
+1. Hóa đơn GTGT từ 200.000 đ phải ghi đúng MST công ty; biên lai chỉ dưới 200.000 đ. Sai -> reject.
+2. Hóa đơn đã có trong paid_invoices (khóa: MST người bán|ký hiệu|số hóa đơn) -> reject.
+3. Số học hóa đơn (tiền hàng, thuế, tổng) không khớp, thiếu thông tin, nộp quá 30 ngày kể từ ngày hóa đơn,
+   số tiền đề nghị lớn hơn tổng hóa đơn, hoặc trên 20.000.000 đ -> escalate.
+4. Đọc điều khoản của loại chi phí, tự so hạn mức. Vượt hạn mức, thiếu tên khách, thiếu phê duyệt -> escalate.
+   Khoản bị quy chế cấm thanh toán -> reject.
+5. Chỉ approve khi chắc chắn mọi điều khoản đều thỏa. Khi phân vân giữa approve và escalate, chọn escalate.
+Trích dẫn đúng id điều khoản (vd expense_policy#2.3), chỉ dùng id có trong danh sách. Lý do viết bằng tiếng Việt."""
+
 OUTPUT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -283,10 +293,12 @@ OUTPUT_SCHEMA = {
 class LLMDecider:
     """One structured-output call to any OpenAI-compatible chat model."""
 
-    def __init__(self, model: str, base_url: str | None = None, api_key: str | None = None, http_client=None):
+    def __init__(self, model: str, base_url: str | None = None, api_key: str | None = None, http_client=None,
+                 no_checks: bool = False):
         from openai import AsyncOpenAI
 
-        self.name = model
+        self.name = model + ("+no-checks" if no_checks else "")
+        self.model, self.no_checks = model, no_checks
         self.client = AsyncOpenAI(base_url=base_url or None, api_key=api_key or "not-needed", max_retries=3,
                                   timeout=60, http_client=http_client)
 
@@ -296,21 +308,22 @@ class LLMDecider:
                    os.getenv(f"{prefix}_API_KEY") or os.getenv("OPENAI_API_KEY"))
 
     @staticmethod
-    def user_message(claim, inv, checks, clauses) -> str:
+    def user_message(claim, inv, checks, clauses, ledger=None) -> str:
         public = {k: claim[k] for k in ("claim_id", "employee", "category", "note", "amount", "submitted_at")}
-        return json.dumps({
-            "claim": public,
-            "invoice": inv.model_dump(),
-            "checks": [{"name": c.name, "passed": c.passed, "detail": c.detail, "policy": c.ref,
-                        "if_failed": c.on_fail} for c in checks],
-            "policy_sections": [{"id": c.id, "title": c.title, "text": c.text} for c in clauses],
-        }, ensure_ascii=False, indent=1)
+        msg = {"claim": public, "invoice": inv.model_dump()}
+        if ledger is None:
+            msg["checks"] = [{"name": c.name, "passed": c.passed, "detail": c.detail, "policy": c.ref,
+                              "if_failed": c.on_fail} for c in checks]
+        else:   # no-checks ablation: the model gets the raw ledger instead of check results
+            msg["paid_invoices"] = [e["invoice_key"] for e in ledger]
+        msg["policy_sections"] = [{"id": c.id, "title": c.title, "text": c.text} for c in clauses]
+        return json.dumps(msg, ensure_ascii=False, indent=1)
 
-    async def decide(self, claim, inv, checks, clauses) -> Decision:
+    async def decide(self, claim, inv, checks, clauses, ledger=None) -> Decision:
         resp = await self.client.chat.completions.create(
-            model=self.name, temperature=0,
-            messages=[{"role": "system", "content": SYSTEM},
-                      {"role": "user", "content": self.user_message(claim, inv, checks, clauses)}],
+            model=self.model, temperature=0,
+            messages=[{"role": "system", "content": SYSTEM_NO_CHECKS if ledger is not None else SYSTEM},
+                      {"role": "user", "content": self.user_message(claim, inv, checks, clauses, ledger)}],
             response_format={"type": "json_schema",
                              "json_schema": {"name": "decision", "schema": OUTPUT_SCHEMA, "strict": True}})
         out = json.loads(resp.choices[0].message.content or "{}")
@@ -386,8 +399,9 @@ async def review(store: ClaimStore, claim_id: str, *, retriever: Retriever, deci
     store.extracted[claim_id] = inv
     t["extract"] = time.perf_counter() - t0
 
+    no_checks = getattr(decider, "no_checks", False)   # ablation: the model checks everything itself
     t0 = time.perf_counter()
-    checks = run_checks(claim, inv, store.ledger)
+    checks = [] if no_checks else run_checks(claim, inv, store.ledger)
     t["check"] = time.perf_counter() - t0
 
     t0 = time.perf_counter()
@@ -395,8 +409,11 @@ async def review(store: ClaimStore, claim_id: str, *, retriever: Retriever, deci
     t["retrieve"] = time.perf_counter() - t0
 
     t0 = time.perf_counter()
-    d = await decider.decide(claim, inv, checks, clauses)
-    d, note = guard(d, checks)
+    if no_checks:
+        d, note = await decider.decide(claim, inv, checks, clauses, ledger=store.ledger), None
+    else:
+        d = await decider.decide(claim, inv, checks, clauses)
+        d, note = guard(d, checks)
     t["decide"] = time.perf_counter() - t0
 
     return Review(claim_id, inv.model_dump(), source, [asdict(c) for c in checks],

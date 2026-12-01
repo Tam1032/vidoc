@@ -47,6 +47,8 @@ their labels) and the hand-coded rules decide. Put keys in `.env` (see
 | `QDRANT_LOCATION=http://localhost:6333` | Qdrant server instead of in-process (`:memory:` or a folder) |
 
 Decision eval with the LLM: `uv run python -m vidoc.evals decisions --decider env`.
+Ablation without the code checks and the guard (the model gets the raw ledger and checks
+everything itself): add `--no-checks`.
 
 ### Read invoices with a local model (Ollama)
 

@@ -294,3 +294,13 @@ def test_equipment_from_10m_is_a_reject_check(store):
     c = store.claims["C0029"]
     lim = [x for x in run_checks(c, Invoice.model_validate(c["invoice"]), store.ledger) if x.name == "category_limit"]
     assert lim and not lim[0].passed and lim[0].on_fail == "reject" and lim[0].ref == "expense_policy#2.6"
+
+
+async def test_no_checks_ablation_gives_the_model_the_ledger_and_has_no_guard(store, retriever):
+    seen = {}
+    llm = LLMDecider("m", "http://llm/v1", no_checks=True, http_client=chat_reply(
+        {"decision": "approve", "reasons": ["ok"], "policy_refs": ["expense_policy#4.2"]}, seen))
+    r = await review(store, "C0015", retriever=retriever, decider=llm)   # a duplicate invoice
+    sent = json.loads(seen["messages"][1]["content"])
+    assert "checks" not in sent and sent["paid_invoices"] and "paid_invoices" in seen["messages"][0]["content"]
+    assert r.decision == "approve" and r.guard_note is None and r.checks == [] and r.decided_by == "m+no-checks"

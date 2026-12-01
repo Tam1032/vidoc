@@ -142,16 +142,18 @@ def gate(summary: dict, thresholds: dict) -> list[str]:
     return fails
 
 
-def make_decider(spec: str):
+def make_decider(spec: str, no_checks: bool = False):
     if spec == "rules":
+        if no_checks:
+            raise SystemExit("--no-checks needs an LLM decider (--decider env)")
         return RulesDecider()
-    if spec == "env":
-        return LLMDecider.from_env("LLM")
-    return LLMDecider(spec, os.getenv("LLM_BASE_URL"), os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY"))
+    model = os.environ["LLM_MODEL"] if spec == "env" else spec
+    return LLMDecider(model, os.getenv("LLM_BASE_URL"), os.getenv("LLM_API_KEY") or os.getenv("OPENAI_API_KEY"),
+                      no_checks=no_checks)
 
 
 async def main_decisions(a) -> int:
-    decider = make_decider(a.decider)
+    decider = make_decider(a.decider, a.no_checks)
     golden = ROOT / "evals" / f"claims_{a.split}.jsonl"
     cases = [json.loads(line) for line in golden.read_text(encoding="utf-8").splitlines() if line.strip()]
     if a.limit:
@@ -170,7 +172,7 @@ async def main_decisions(a) -> int:
     rows = await asyncio.gather(*(one(c) for c in cases))
     summary = summarize(rows)
     th = json.loads(Path(a.thresholds).read_text(encoding="utf-8"))
-    fails = gate(summary, th.get(decider.name, th["default"]))
+    fails = gate(summary, th.get(decider.name.split("+")[0], th["default"]))
 
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -311,6 +313,8 @@ def main() -> None:
     d.add_argument("--out", default=str(ROOT / "reports"))
     d.add_argument("--limit", type=int, default=0)
     d.add_argument("--concurrency", type=int, default=4)
+    d.add_argument("--no-checks", action="store_true",
+                   help="ablation: no code checks and no guard, the model checks everything itself")
     e = sub.add_parser("extract")
     e.add_argument("--data", default="", help="jsonl of {image, label}; default: the sample claims")
     e.add_argument("--split", choices=["dev", "test", "all"], default="dev")
