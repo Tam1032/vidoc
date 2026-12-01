@@ -69,7 +69,10 @@ def main_rag(a) -> int:
 
 async def run_case(case: dict, retriever: Retriever, decider, extractor=None) -> dict:
     store = ClaimStore.load()  # fresh ledger per case
-    r: Review = await review(store, case["claim_id"], retriever=retriever, decider=decider, extractor=extractor)
+    try:
+        r: Review = await review(store, case["claim_id"], retriever=retriever, decider=decider, extractor=extractor)
+    except Exception as exc:   # a timeout or a server error counts as an error, the run goes on
+        r = Review(case["claim_id"], None, "", [], [], None, [], [], decider.name, error=f"{type(exc).__name__}: {exc}")
     return {
         "claim_id": case["claim_id"],
         "expected": case["decision"],
