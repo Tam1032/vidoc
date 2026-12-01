@@ -299,8 +299,8 @@ class LLMDecider:
 
         self.name = model + ("+no-checks" if no_checks else "")
         self.model, self.no_checks = model, no_checks
-        self.client = AsyncOpenAI(base_url=base_url or None, api_key=api_key or "not-needed", max_retries=3,
-                                  timeout=60, http_client=http_client)
+        self.client = AsyncOpenAI(base_url=base_url or None, api_key=api_key or "not-needed", max_retries=2,
+                                  timeout=float(os.getenv("LLM_TIMEOUT", "300")), http_client=http_client)
 
     @classmethod
     def from_env(cls, prefix: str = "LLM") -> "LLMDecider":
